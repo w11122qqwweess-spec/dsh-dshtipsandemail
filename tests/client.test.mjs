@@ -9,7 +9,6 @@ test('client declares the panel slots and session-row codenames', async () => {
   assert.match(source, /id:\s*'dshtipsandemail'/);
   assert.match(source, /name:\s*'main'/);
   assert.match(source, /key:\s*'dshtipsandemail'/);
-  assert.match(source, /sidebar\.session\.row\.leading/);
   assert.match(source, /sidebar\.session\.row\.hover/);
   assert.match(source, /installTeamCodes/);
   assert.doesNotMatch(source, /dangerouslySetInnerHTML|new Function|eval\(/);

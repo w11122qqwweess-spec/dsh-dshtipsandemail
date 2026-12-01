@@ -628,14 +628,6 @@ window.__ModuleLoader__.load({
       return `${id.startsWith('session-') ? 'A' : 'S'}-${code}`;
     }
 
-    function CodeLeading(props) {
-      const code = agentCode(props.sessionId);
-      return h('span', {
-        title: `代号 ${code}`,
-        style: { fontSize: '8px', fontWeight: 700, letterSpacing: '-0.2px', color: 'var(--dsw-alias-label-tertiary)' },
-      }, code.slice(2));
-    }
-
     function CodeHover(props) {
       return h('div', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' } }, `代号 ${agentCode(props.sessionId)}`);
     }
@@ -697,11 +689,6 @@ window.__ModuleLoader__.load({
           name: 'main',
           key: 'dshtipsandemail',
         }, (props) => h(PanelSession, { ...props, ctx }))));
-        ctx.effect(() => ctx.slots.inject('sidebar.session.row.leading', () => ctx.slots.register({
-          name: 'sidebar.session.row.leading',
-          id: 'dshtips-codename',
-          order: 5,
-        }, CodeLeading)));
         ctx.effect(() => ctx.slots.inject('sidebar.session.row.hover', () => ctx.slots.register({
           name: 'sidebar.session.row.hover',
           id: 'dshtips-codename',
