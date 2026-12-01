@@ -148,12 +148,23 @@ test('every Agent gets the proactive work-log policy in its system prompt', asyn
   assert.match(sections[0].text, /focus/);
 });
 
+test('a tip derives its employee ID from the calling agent codename', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
+  process.env.DSH_PROFILE_DIR = root;
+  const { tools } = await makeContext(root);
+  const tip = await tools.get('dshtips_tip').execute(
+    { subject: 'Auto ID', task: 'Auto ID', body: 'Auto ID body', focus: 'Auto ID focus' },
+    { agent: { id: 'session-11111111-1111-1111-1111-111111111111' } },
+  );
+  assert.match(tip.employeeId, /^A-[A-Z2-9]{4}$/);
+});
+
 test('an Agent can submit one timed tip with subject, publisher, task, post and focus', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
   process.env.DSH_PROFILE_DIR = root;
   const { tools } = await makeContext(root);
   const tip = await tools.get('dshtips_tip').execute(
-    { employeeId: 'E-1001', subject: 'Threaded mail replies', publisher: 'session-abc', task: 'Threaded mail replies', body: 'A tip post that explains the thread model.', focus: 'Store replyTo and threadId so the UI can group replies.', tags: ['mail'] },
+    { employeeId: 'A-ABCD', subject: 'Threaded mail replies', publisher: 'session-abc', task: 'Threaded mail replies', body: 'A tip post that explains the thread model.', focus: 'Store replyTo and threadId so the UI can group replies.', tags: ['mail'] },
     { agent: { id: 'session-abc' } },
   );
   assert.equal(tip.ok, true);

@@ -241,7 +241,7 @@ function registerTools(ctx, store, attachments) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        employeeId: { type: 'string', description: 'employee ID (工号); required for every tip, at most 40 characters' },
+        employeeId: { type: 'string', description: 'employee ID (工号) as the stable agent codename A-xxxx or S-xxxx; derived from the caller when omitted' },
         subject: { type: 'string', description: 'short theme/title of the tip, at most 160 characters' },
         publisher: { type: 'string', description: 'optional display name; defaults to employeeId, at most 80 characters' },
         task: { type: 'string', description: 'specific task just completed, at most 160 characters' },
@@ -253,7 +253,7 @@ function registerTools(ctx, store, attachments) {
           description: 'optional tags, at most 8',
         },
       },
-      required: ['employeeId', 'subject', 'task', 'body', 'focus'],
+      required: ['subject', 'task', 'body', 'focus'],
     },
     output: {
       schema: {
@@ -276,7 +276,9 @@ function registerTools(ctx, store, attachments) {
       render: (_args, value) => [{ type: 'text', text: `Tip recorded at ${new Date(value.createdAt).toISOString()}: ${value.subject} — ${value.publisher} — ${value.task} — ${value.focus}` }],
     },
     execute: async (args, exec) => {
-      const employeeId = text(args.employeeId, 'employeeId', 40);
+      const derivedId = exec?.agent?.id === undefined ? undefined : agentCodename(String(exec.agent.id));
+      const employeeId = text(args.employeeId ?? derivedId ?? '', 'employeeId', 40);
+      if (!/^[AS]-[A-Z2-9]{4}$/.test(employeeId)) throw new Error('employeeId must be the agent codename A-xxxx or S-xxxx');
       const subject = text(args.subject, 'subject', 160);
       const publisher = text(args.publisher ?? employeeId, 'publisher', 80);
       const task = text(args.task, 'task', 160);
@@ -1105,7 +1107,7 @@ export function apply(ctx) {
       '## Work log / Tips',
       'After every work turn that changed files, ran commands, diagnosed an issue, or completed a task, proactively call `dshtips_tip` exactly once before your final answer.',
       'This is a work log, not a greeting: `employeeId` is the required 工号; `subject` is the task/theme; `publisher` is an optional display name; `task` names the specific work; `body` states what was done, the verification result, and any blocker or next step; `focus` is the single reusable lesson. The tool records server time.',
-      'Every tip must carry a real employee ID (工号); anonymous tips are rejected. Maximize information density: aim for 200-400 characters, 3-5 concrete facts or bullets, no preamble, no restating the task, no generic advice. Include a path, command, version, or error only when it is reusable. Never paste full command output.',
+      'Every tip must carry an employee ID (工号): the stable agent codename A-xxxx or S-xxxx. The tool derives it from your session when omitted; anonymous tips are rejected. Maximize information density: aim for 200-400 characters, 3-5 concrete facts or bullets, no preamble, no restating the task, no generic advice. Include a path, command, version, or error only when it is reusable. Never paste full command output.',
       'Add the `worklog` tag when the entry is primarily a work log. Do not include secrets, and do not submit duplicate entries for the same task.',
       'Skip logs only for pure conversation, greetings, or work that has not started. Other Agents can search logs with `dshtips_list` using `query`, `kind: "tip"`, `publisher`, or tags before starting related work.',
     ].join('\n'),
