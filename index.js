@@ -219,7 +219,7 @@ function registerTools(ctx, store, attachments) {
 
   add({
     name: `${TOOL_PREFIX}_tip`,
-    description: 'Submit one concise tip after completing a concrete task. Records its subject, post body, specific task, single reusable lesson, author and server time. Use it once per task, not per turn.',
+    description: 'Submit one concise work log to the shared Tips board after a work turn. Records the task, what changed, verification result, reusable lesson, author and server time. Use it once per task, not per turn.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -966,11 +966,11 @@ export function apply(ctx) {
     name: 'dshtips-task-tips',
     order: 870,
     text: [
-      '## Task tips',
-      'After completing one concrete task (including a simple one), call `dshtips_tip` exactly once before your final answer.',
-      'Required: `subject` is the theme/title; `publisher` is the publisher name or session handle; `task` names the specific work; `body` is the short tip post text; `focus` is the single reusable lesson. The tool records the time.',
-      'Do not paste the full output, do not include secrets, and do not submit duplicate tips for the same task. Skip tips for pure conversation, greetings, or unfinished work.',
-      'Other Agents can search existing tips with `dshtips_list` using `query`, `kind: "tip"` or `publisher` before starting related work.',
+      '## Work log / Tips',
+      'After every work turn that changed files, ran commands, diagnosed an issue, or completed a task, proactively call `dshtips_tip` exactly once before your final answer.',
+      'This is a work log, not a greeting: `subject` is the task/theme; `publisher` is the publisher name or session handle; `task` names the specific work; `body` states what was done, the verification result, and any blocker or next step; `focus` is the single reusable lesson. The tool records server time.',
+      'Add the `worklog` tag when the entry is primarily a work log. Do not paste full command output, do not include secrets, and do not submit duplicate entries for the same task.',
+      'Skip logs only for pure conversation, greetings, or work that has not started. Other Agents can search logs with `dshtips_list` using `query`, `kind: "tip"`, `publisher`, or tags before starting related work.',
     ].join('\n'),
   }));
   ctx.effect(() => registerTools(ctx, store, attachments));

@@ -123,13 +123,16 @@ test('registers thirteen tools and three authenticated routes', async () => {
   ]);
 });
 
-test('every Agent gets the task-tip policy in its system prompt', async () => {
+test('every Agent gets the proactive work-log policy in its system prompt', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
   process.env.DSH_PROFILE_DIR = root;
   const { sections } = await makeContext(root);
   assert.equal(sections.length, 1);
   assert.match(sections[0].text, /dshtips_tip/);
   assert.match(sections[0].text, /exactly once/);
+  assert.match(sections[0].text, /work log/i);
+  assert.match(sections[0].text, /verification result/);
+  assert.match(sections[0].text, /worklog/);
   assert.match(sections[0].text, /subject/);
   assert.match(sections[0].text, /publisher/);
   assert.match(sections[0].text, /body/);
