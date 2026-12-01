@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 
-test('client declares the package factory and both panel slots', async () => {
+test('client declares the panel slots and session-row codenames', async () => {
   const source = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
   assert.match(source, /id:\s*'dsh-dshtipsandemail'/);
   assert.match(source, /name:\s*'sidebar\.panellist'/);
   assert.match(source, /id:\s*'dshtipsandemail'/);
   assert.match(source, /name:\s*'main'/);
   assert.match(source, /key:\s*'dshtipsandemail'/);
+  assert.match(source, /sidebar\.session\.row\.leading/);
+  assert.match(source, /sidebar\.session\.row\.hover/);
+  assert.match(source, /installTeamCodes/);
   assert.doesNotMatch(source, /dangerouslySetInnerHTML|new Function|eval\(/);
 });
 

@@ -97,7 +97,7 @@ function request(body) {
   });
 }
 
-test('registers fourteen tools and three authenticated routes', async () => {
+test('registers fifteen tools and four authenticated routes', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
   process.env.DSH_PROFILE_DIR = root;
   const { tools, routes } = await makeContext(root);
@@ -114,11 +114,13 @@ test('registers fourteen tools and three authenticated routes', async () => {
     'dshtips_mail_send',
     'dshtips_post',
     'dshtips_reply',
+    'dshtips_tag_sessions',
     'dshtips_tip',
     'dshtips_whoami',
   ]);
   assert.deepEqual([...routes.keys()].sort(), [
     '/api/dshtipsandemail/action',
+    '/api/dshtipsandemail/agents',
     '/api/dshtipsandemail/attachment',
     '/api/dshtipsandemail/state',
   ]);

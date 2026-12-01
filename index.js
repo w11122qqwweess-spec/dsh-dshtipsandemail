@@ -3,7 +3,7 @@
  * user-triggered "start a Session from this mail" action.
  */
 
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -198,9 +198,16 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function agentCodename(sessionId) {
   const id = String(sessionId);
-  const digest = createHash('sha256').update(id).digest();
+  let hash = 2166136261;
+  for (let index = 0; index < id.length; index += 1) {
+    hash = Math.imul(hash ^ id.charCodeAt(index), 16777619) >>> 0;
+  }
   let code = '';
-  for (let index = 0; index < 4; index += 1) code += CODE_ALPHABET[digest[index] & 31];
+  for (let index = 0; index < 4; index += 1) {
+    hash = Math.imul(hash ^ (hash >>> 16), 2246822507) >>> 0;
+    code += CODE_ALPHABET[hash & 31];
+    hash = Math.imul(hash ^ (hash >>> 13), 3266489909) >>> 0;
+  }
   return `${id.startsWith('session-') ? 'A' : 'S'}-${code}`;
 }
 
@@ -667,6 +674,75 @@ function registerTools(ctx, store, attachments) {
   });
 
   add({
+    name: `${TOOL_PREFIX}_tag_sessions`,
+    description: 'Prefix every visible Session title with its stable agent codename. Pass sessionIds to tag only selected sessions. This makes the code appear in the session list, subagent catalog, team panel, and fleet cards.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        sessionIds: { type: 'array', items: { type: 'string' } },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ok: { type: 'boolean', required: true },
+          tagged: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
+            sessionId: { type: 'string', required: true },
+            code: { type: 'string', required: true },
+          } } },
+          failed: { type: 'array', required: true, items: { type: 'string' } },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: `tagged=${value.tagged.length} failed=${value.failed.length}` }],
+    },
+    execute: async (args) => {
+      const sc = ctx.get?.('sessionController');
+      if (sc === undefined || typeof sc.list !== 'function' || typeof sc.inspect !== 'function' || typeof sc.rename !== 'function') throw new Error('session controller is unavailable');
+      const list = await sc.list({}, new AbortController().signal);
+      const tagged = [];
+      const failed = [];
+      const requested = Array.isArray(args?.sessionIds) ? args.sessionIds.map(String) : null;
+      const items = requested === null ? list.items : requested.map((sessionId) => ({ sessionId }));
+      for (const item of items) {
+        const sessionId = String(item.sessionId);
+        const code = agentCodename(sessionId);
+        try {
+          const inspection = await sc.inspect(sessionId);
+          const titleEvent = inspection.events.findLast((event) => event.type === 'session/title');
+          const title = titleEvent?.data?.title;
+          if (typeof title !== 'string' || title === '' || /^\[[AS]-[A-Z2-9]{4}\]/.test(title)) continue;
+          await sc.rename({ sessionId, title: `[${code}] ${title}` });
+          tagged.push({ sessionId, code });
+        } catch {
+          try {
+            const agents = ctx.get?.('agents');
+            const defaults = ctx.get?.('agentDefaultModel');
+            const selection = defaults !== undefined && typeof defaults.currentSelection === 'function' ? defaults.currentSelection() : undefined;
+            if (agents === undefined || typeof agents.resume !== 'function') throw new Error('agents unavailable');
+            const handle = await agents.resume({ resumeSessionId: sessionId, ...(selection === undefined ? {} : { agentOptions: selection }) });
+            const inspection = await sc.inspect(sessionId);
+            const titleEvent = inspection.events.findLast((event) => event.type === 'session/title');
+            const title = titleEvent?.data?.title;
+            if (typeof title === 'string' && title !== '' && !/^\[[AS]-[A-Z2-9]{4}\]/.test(title)) {
+              await sc.rename({ sessionId, title: `[${code}] ${title}` });
+              tagged.push({ sessionId, code });
+            }
+            await handle.dispose();
+          } catch {
+            failed.push(sessionId);
+          }
+        }
+      }
+      return { ok: true, tagged, failed };
+    },
+    isConcurrencySafe: () => false,
+    timeoutMs: 120000,
+  });
+
+  add({
     name: `${TOOL_PREFIX}_whoami`,
     description: 'Return the current agent stable short codename and mailbox address. Main agents use A-xxxx; subagents use S-xxxx.',
     parameters: {
@@ -938,6 +1014,17 @@ function registerRoutes(ctx, store, attachments) {
         } catch (error) {
           return failure(400, 'DSHTIPS_ATTACHMENT_FAILED', error instanceof Error ? error.message : 'attachment upload failed');
         }
+      },
+    }),
+    ctx.connection.fetch.register({
+      path: '/api/dshtipsandemail/agents',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        if (request.method !== 'GET') return failure(405, 'DSHTIPS_METHOD', 'method not allowed');
+        const agents = ctx.get?.('agents');
+        if (agents === undefined || typeof agents.list !== 'function') return json({ ok: true, entries: [] });
+        return json({ ok: true, entries: agents.list().map((agent) => ({ id: String(agent.id), code: agentCodename(String(agent.id)) })) });
       },
     }),
     ctx.connection.fetch.register({

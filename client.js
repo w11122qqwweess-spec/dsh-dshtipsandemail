@@ -612,6 +612,68 @@ window.__ModuleLoader__.load({
       );
     }
 
+    const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    function agentCode(sessionId) {
+      const id = String(sessionId);
+      let hash = 2166136261;
+      for (let index = 0; index < id.length; index += 1) {
+        hash = Math.imul(hash ^ id.charCodeAt(index), 16777619) >>> 0;
+      }
+      let code = '';
+      for (let index = 0; index < 4; index += 1) {
+        hash = Math.imul(hash ^ (hash >>> 16), 2246822507) >>> 0;
+        code += CODE_ALPHABET[hash & 31];
+        hash = Math.imul(hash ^ (hash >>> 13), 3266489909) >>> 0;
+      }
+      return `${id.startsWith('session-') ? 'A' : 'S'}-${code}`;
+    }
+
+    function CodeLeading(props) {
+      const code = agentCode(props.sessionId);
+      return h('span', {
+        title: `代号 ${code}`,
+        style: { fontSize: '8px', fontWeight: 700, letterSpacing: '-0.2px', color: 'var(--dsw-alias-label-tertiary)' },
+      }, code.slice(2));
+    }
+
+    function CodeHover(props) {
+      return h('div', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' } }, `代号 ${agentCode(props.sessionId)}`);
+    }
+
+    function installTeamCodes(ctx) {
+      let scheduled;
+      const annotate = () => {
+        if (scheduled !== undefined) clearTimeout(scheduled);
+        scheduled = setTimeout(async () => {
+          const panel = document.querySelector('[data-team-panel]');
+          if (panel === null) return;
+          try {
+            const response = await fetch('/api/dshtipsandemail/agents');
+            const data = await response.json();
+            const entries = Array.isArray(data.entries) ? data.entries : [];
+            if (entries.length === 0) return;
+            let legend = panel.querySelector('.dte-team-codes');
+            if (legend === null) {
+              legend = document.createElement('div');
+              legend.className = 'dte-team-codes';
+              legend.style.cssText = 'margin:10px 4px 0;padding-top:9px;border-top:1px solid var(--dsw-alias-border-l2);font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary);word-break:break-all';
+              panel.appendChild(legend);
+            }
+            legend.textContent = `代号 ${entries.map((entry) => entry.code).join(' · ')}`;
+          } catch {
+            // UI decoration only; leave the stock panel untouched on failure.
+          }
+        }, 60);
+      };
+      const observer = new MutationObserver(annotate);
+      observer.observe(document.body, { childList: true, subtree: true });
+      annotate();
+      return () => {
+        if (scheduled !== undefined) clearTimeout(scheduled);
+        observer.disconnect();
+      };
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
@@ -635,6 +697,17 @@ window.__ModuleLoader__.load({
           name: 'main',
           key: 'dshtipsandemail',
         }, (props) => h(PanelSession, { ...props, ctx }))));
+        ctx.effect(() => ctx.slots.inject('sidebar.session.row.leading', () => ctx.slots.register({
+          name: 'sidebar.session.row.leading',
+          id: 'dshtips-codename',
+          order: 5,
+        }, CodeLeading)));
+        ctx.effect(() => ctx.slots.inject('sidebar.session.row.hover', () => ctx.slots.register({
+          name: 'sidebar.session.row.hover',
+          id: 'dshtips-codename',
+          order: 5,
+        }, CodeHover)));
+        ctx.effect(() => installTeamCodes(ctx));
       },
     };
   },
