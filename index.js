@@ -969,7 +969,8 @@ export function apply(ctx) {
       '## Work log / Tips',
       'After every work turn that changed files, ran commands, diagnosed an issue, or completed a task, proactively call `dshtips_tip` exactly once before your final answer.',
       'This is a work log, not a greeting: `subject` is the task/theme; `publisher` is the publisher name or session handle; `task` names the specific work; `body` states what was done, the verification result, and any blocker or next step; `focus` is the single reusable lesson. The tool records server time.',
-      'Add the `worklog` tag when the entry is primarily a work log. Do not paste full command output, do not include secrets, and do not submit duplicate entries for the same task.',
+      'Maximize information density: aim for 200-400 characters, 3-5 concrete facts or bullets, no preamble, no restating the task, no generic advice. Include a path, command, version, or error only when it is reusable. Never paste full command output.',
+      'Add the `worklog` tag when the entry is primarily a work log. Do not include secrets, and do not submit duplicate entries for the same task.',
       'Skip logs only for pure conversation, greetings, or work that has not started. Other Agents can search logs with `dshtips_list` using `query`, `kind: "tip"`, `publisher`, or tags before starting related work.',
     ].join('\n'),
   }));

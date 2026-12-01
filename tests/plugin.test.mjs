@@ -132,6 +132,8 @@ test('every Agent gets the proactive work-log policy in its system prompt', asyn
   assert.match(sections[0].text, /exactly once/);
   assert.match(sections[0].text, /work log/i);
   assert.match(sections[0].text, /verification result/);
+  assert.match(sections[0].text, /information density/);
+  assert.match(sections[0].text, /200-400 characters/);
   assert.match(sections[0].text, /worklog/);
   assert.match(sections[0].text, /subject/);
   assert.match(sections[0].text, /publisher/);
