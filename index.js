@@ -3,7 +3,7 @@
  * user-triggered "start a Session from this mail" action.
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -192,6 +192,16 @@ async function startSessionFromMail(ctx, store, message, currentSessionId, { del
   }
   store.markStarted(message.id, sessionId);
   return sessionId;
+}
+
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function agentCodename(sessionId) {
+  const id = String(sessionId);
+  const digest = createHash('sha256').update(id).digest();
+  let code = '';
+  for (let index = 0; index < 4; index += 1) code += CODE_ALPHABET[digest[index] & 31];
+  return `${id.startsWith('session-') ? 'A' : 'S'}-${code}`;
 }
 
 function attachmentMetadata(store, ids) {
@@ -387,6 +397,7 @@ function registerTools(ctx, store, attachments) {
               properties: {
                 sessionId: { type: 'string', required: true },
                 address: { type: 'string', required: true },
+                code: { type: 'string', required: true },
                 kind: { type: 'string', required: true },
                 workspace: { type: 'string', required: true },
               },
@@ -394,7 +405,7 @@ function registerTools(ctx, store, attachments) {
           },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: value.entries.map((entry) => `${entry.kind}  ${entry.address}  workspace=${entry.workspace}`).join(String.fromCharCode(10)) }],
+      render: (_args, value) => [{ type: 'text', text: value.entries.map((entry) => `[${entry.code}] ${entry.kind}  ${entry.address}  workspace=${entry.workspace}`).join(String.fromCharCode(10)) }],
     },
     execute: async () => {
       const agents = ctx.get?.('agents');
@@ -407,6 +418,7 @@ function registerTools(ctx, store, attachments) {
         return {
           sessionId: id,
           address: mailboxAddress(id),
+          code: agentCodename(id),
           kind: id.startsWith('session-') ? 'main' : 'subagent',
           workspace: workspace?.title ?? (id.startsWith('session-') ? 'unknown' : 'subagent'),
         };
@@ -652,6 +664,36 @@ function registerTools(ctx, store, attachments) {
     },
     isConcurrencySafe: () => false,
     timeoutMs: 30000,
+  });
+
+  add({
+    name: `${TOOL_PREFIX}_whoami`,
+    description: 'Return the current agent stable short codename and mailbox address. Main agents use A-xxxx; subagents use S-xxxx.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {},
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ok: { type: 'boolean', required: true },
+          sessionId: { type: 'string', required: true },
+          address: { type: 'string', required: true },
+          code: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: `[${value.code}] ${value.address}` }],
+    },
+    execute: async (_args, exec) => {
+      const sessionId = exec?.agent?.id;
+      if (sessionId === undefined) throw new Error('whoami requires a calling agent');
+      return { ok: true, sessionId: String(sessionId), address: mailboxAddress(String(sessionId)), code: agentCodename(String(sessionId)) };
+    },
+    isConcurrencySafe: () => true,
+    timeoutMs: 5000,
   });
 
   add({
@@ -966,6 +1008,9 @@ export function apply(ctx) {
     name: 'dshtips-task-tips',
     order: 870,
     text: [
+      '## Agent codenames',
+      'Every Agent and subagent has a stable short codename: main agents `A-xxxx`, subagents `S-xxxx`. `dshtips_directory` lists all codes; `dshtips_whoami` returns your own.',
+      'Prefix every user-visible status line, work-log subject, and handoff with `[CODE]`. When spawning a subagent, include its code in the task and require it to use that code.',
       '## Work log / Tips',
       'After every work turn that changed files, ran commands, diagnosed an issue, or completed a task, proactively call `dshtips_tip` exactly once before your final answer.',
       'This is a work log, not a greeting: `subject` is the task/theme; `publisher` is the publisher name or session handle; `task` names the specific work; `body` states what was done, the verification result, and any blocker or next step; `focus` is the single reusable lesson. The tool records server time.',

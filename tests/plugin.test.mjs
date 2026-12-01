@@ -97,7 +97,7 @@ function request(body) {
   });
 }
 
-test('registers thirteen tools and three authenticated routes', async () => {
+test('registers fourteen tools and three authenticated routes', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
   process.env.DSH_PROFILE_DIR = root;
   const { tools, routes } = await makeContext(root);
@@ -115,6 +115,7 @@ test('registers thirteen tools and three authenticated routes', async () => {
     'dshtips_post',
     'dshtips_reply',
     'dshtips_tip',
+    'dshtips_whoami',
   ]);
   assert.deepEqual([...routes.keys()].sort(), [
     '/api/dshtipsandemail/action',
@@ -136,6 +137,8 @@ test('every Agent gets the proactive work-log policy in its system prompt', asyn
   assert.match(sections[0].text, /200-400 characters/);
   assert.match(sections[0].text, /worklog/);
   assert.match(sections[0].text, /subject/);
+  assert.match(sections[0].text, /Agent codenames/);
+  assert.match(sections[0].text, /A-xxxx/);
   assert.match(sections[0].text, /publisher/);
   assert.match(sections[0].text, /body/);
   assert.match(sections[0].text, /focus/);
@@ -255,6 +258,19 @@ test('every live agent and subagent has a mailbox address', async () => {
     'subagent-22222222-2222-2222-2222-222222222222',
   ]);
   assert.deepEqual(directory.entries.map((entry) => entry.kind), ['main', 'subagent']);
+  assert.match(directory.entries[0].code, /^A-[A-Z2-9]{4}$/);
+  assert.match(directory.entries[1].code, /^S-[A-Z2-9]{4}$/);
+});
+
+test('whoami returns the stable A-/S- codename for the calling agent', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
+  process.env.DSH_PROFILE_DIR = root;
+  const { tools } = await makeContext(root);
+  const main = await tools.get('dshtips_whoami').execute({}, { agent: { id: 'session-11111111-1111-1111-1111-111111111111' } });
+  const child = await tools.get('dshtips_whoami').execute({}, { agent: { id: '22222222-2222-2222-2222-222222222222' } });
+  assert.match(main.code, /^A-[A-Z2-9]{4}$/);
+  assert.match(child.code, /^S-[A-Z2-9]{4}$/);
+  assert.equal(main.address, 'session-11111111-1111-1111-1111-111111111111');
 });
 
 test('mail can address a subagent mailbox without creating a Session', async () => {
