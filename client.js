@@ -261,8 +261,16 @@ window.__ModuleLoader__.load({
     }
 
     /** One identity line per tip row: employee ID once, publisher only when it differs. */
+    function employeeLabel(value) {
+      const id = employeeIdText(value);
+      if (id.startsWith('A-')) return `主控 ${id}`;
+      if (id.startsWith('S-')) return `子代理 ${id}`;
+      if (id.startsWith('L-')) return `历史 ${id}`;
+      return id;
+    }
+
     function tipMeta(post, t, formatTime) {
-      const employee = employeeIdText(post.employeeId);
+      const employee = employeeLabel(post.employeeId);
       const publisher = tipPublisher(post);
       const identity = publisher === ''
         ? `${t('forum.employeeId')}: ${employee}`
@@ -412,7 +420,7 @@ window.__ModuleLoader__.load({
             ),
             selected.kind === 'tip' ? h(React.Fragment, null,
               h('div', { className: 'dte-tip-label' }, t('forum.employeeId')),
-              h('div', { className: 'dte-tip-value' }, employeeIdText(selected.employeeId)),
+              h('div', { className: 'dte-tip-value' }, employeeLabel(selected.employeeId)),
               selectedPublisher === '' ? null : h('div', { className: 'dte-tip-label' }, t('forum.publisher')),
               selectedPublisher === '' ? null : h('div', { className: 'dte-tip-value' }, selectedPublisher),
               h('div', { className: 'dte-tip-label' }, t('forum.task')),
@@ -869,6 +877,7 @@ window.__ModuleLoader__.load({
       },
       __test__: {
         employeeIdText,
+        employeeLabel,
         publisherText,
         tipHeading,
         tipPublisher,

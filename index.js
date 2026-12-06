@@ -242,6 +242,14 @@ function assertInsideWorkspace(root, target, { allowRoot = false } = {}) {
   return realTarget;
 }
 
+function employeeLabel(value) {
+  const id = String(value ?? '').trim();
+  if (id.startsWith('A-')) return `主控 ${id}`;
+  if (id.startsWith('S-')) return `子代理 ${id}`;
+  if (id.startsWith('L-')) return `历史 ${id}`;
+  return id || '-';
+}
+
 function attachmentMetadata(store, ids) {
   if (ids === undefined || ids === null) return [];
   if (!Array.isArray(ids)) throw new Error('attachmentIds must be an array');
@@ -307,7 +315,7 @@ function registerTools(ctx, store, attachments) {
         const publisher = tipDisplayPublisher(value);
         const publisherPart = publisher === '' ? '' : ` — ${publisher}`;
         const when = Number.isFinite(value.createdAt) ? new Date(value.createdAt).toISOString() : 'unknown time';
-        return [{ type: 'text', text: `[${value.employeeId || '-'}] Tip recorded at ${when}: ${tipDisplayTitle(value)}${publisherPart} — ${value.task} — ${value.focus}` }];
+        return [{ type: 'text', text: `[${employeeLabel(value.employeeId)}] Tip recorded at ${when}: ${tipDisplayTitle(value)}${publisherPart} — ${value.task} — ${value.focus}` }];
       },
     },
     execute: async (args, exec) => {
@@ -826,7 +834,7 @@ function registerTools(ctx, store, attachments) {
           employeeId: { type: 'string', required: true },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: `[${value.employeeId || value.code}] ${value.address}` }],
+      render: (_args, value) => [{ type: 'text', text: `[${employeeLabel(value.employeeId || value.code)}] ${value.address}` }],
     },
     execute: async (_args, exec) => {
       const sessionId = exec?.agent?.id;
@@ -1053,11 +1061,12 @@ function registerRoutes(ctx, store, attachments) {
             return new Response(buffer, {
               status: 200,
               headers: {
-                'content-type': meta.type,
+                'content-type': /^image\/(?:png|jpeg|webp|gif)$/i.test(meta.type) ? meta.type : 'application/octet-stream',
                 'content-length': String(buffer.length),
                 'content-disposition': `attachment; filename="${name.replace(/[^ -~]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
                 'cache-control': 'private, no-store',
                 'x-content-type-options': 'nosniff',
+                'content-security-policy': 'sandbox',
               },
             });
           } catch {

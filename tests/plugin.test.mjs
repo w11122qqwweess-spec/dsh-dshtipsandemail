@@ -229,7 +229,7 @@ test('list and tip renders show the employee ID and fall back to a dash', async 
   assert.match(listText, /No code[\s\S]*employee=-/);
 
   const tipText = text(tools.get('dshtips_tip'), { subject: 'S', employeeId: 'S-9WXY', publisher: 'p', task: 'k', focus: 'f', createdAt: 0 });
-  assert.match(tipText, /\[S-9WXY\]/);
+  assert.match(tipText, /子代理 S-9WXY/);
   const legacyText = text(tools.get('dshtips_tip'), { subject: 'S', publisher: 'p', task: 'k', focus: 'f', createdAt: 0 });
   assert.match(legacyText, /\[-\]/);
 });
