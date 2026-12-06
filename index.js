@@ -1343,6 +1343,22 @@ export function apply(ctx) {
   ctx.effect(() => registerTools(ctx, store, attachments, identity));
   ctx.effect(() => registerRoutes(ctx, store, attachments, identity));
   ctx.effect(() => {
+    const onRemoved = (sessionId) => {
+      const id = String(sessionId ?? '').trim();
+      if (id === '') return;
+      setTimeout(async () => {
+        try {
+          await ctx.sessionController.inspect(id);
+          // Archived or temporarily detached: the durable Session still exists.
+        } catch {
+          try { identity.remove(id); } catch { /* best-effort */ }
+        }
+      }, 0);
+    };
+    const dispose = ctx.on?.('api-session/removed', onRemoved);
+    return () => { if (typeof dispose === 'function') dispose(); };
+  });
+  ctx.effect(() => {
     // Reconciliation runs in the background: a failed enumeration never blocks the plug-in,
     // and a disposed context never writes to the registry.
     let disposed = false;
