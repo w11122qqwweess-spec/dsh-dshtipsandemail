@@ -95,6 +95,40 @@ function text(value, name, max) {
   return out;
 }
 
+const CODE_PREFIX_RE = /^\s*\[([ASL]-[A-Z2-9]{4})\]\s*/;
+
+/**
+ * The employee code belongs on screen once per line. Agents often title a tip with its own
+ * "[A-xxxx]" prefix, so the prefix is dropped at display time when it repeats the employee ID.
+ * A different code is kept, because then it carries information the employee ID does not.
+ */
+function withoutCodePrefix(value, code) {
+  if (typeof value !== 'string') return '';
+  const match = CODE_PREFIX_RE.exec(value);
+  if (match === null) return value;
+  if (typeof code !== 'string' || code === '' || match[1] !== code) return value;
+  return value.slice(match[0].length);
+}
+
+/** Tip heading for rendered tool output, without a duplicated employee ID prefix. */
+function tipDisplayTitle(post) {
+  const code = typeof post?.employeeId === 'string' ? post.employeeId : '';
+  for (const candidate of [post?.subject, post?.title]) {
+    if (typeof candidate !== 'string') continue;
+    const stripped = withoutCodePrefix(candidate, code).trim();
+    if (stripped !== '') return stripped;
+  }
+  return '-';
+}
+
+/** A publisher that merely repeats the employee ID would print the same code twice. */
+function tipDisplayPublisher(post) {
+  const publisher = typeof post?.publisher === 'string' ? post.publisher.trim() : '';
+  if (publisher === '') return '';
+  if (typeof post?.employeeId === 'string' && publisher === post.employeeId) return '';
+  return publisher;
+}
+
 async function readBody(request) {
   const type = (request.headers.get('content-type') || '').toLowerCase();
   if (!type.includes('application/json')) throw new Error('content-type must be application/json');
@@ -256,7 +290,12 @@ function registerTools(ctx, store, attachments) {
           createdAt: { type: 'integer', required: true },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: `[${value.employeeId || '-'}] Tip recorded at ${new Date(value.createdAt).toISOString()}: ${value.subject} — ${value.publisher} — ${value.task} — ${value.focus}` }],
+      render: (_args, value) => {
+        const publisher = tipDisplayPublisher(value);
+        const publisherPart = publisher === '' ? '' : ` — ${publisher}`;
+        const when = Number.isFinite(value.createdAt) ? new Date(value.createdAt).toISOString() : 'unknown time';
+        return [{ type: 'text', text: `[${value.employeeId || '-'}] Tip recorded at ${when}: ${tipDisplayTitle(value)}${publisherPart} — ${value.task} — ${value.focus}` }];
+      },
     },
     execute: async (args, exec) => {
       if (exec?.agent?.id === undefined) throw new Error('dshtips_tip requires a calling agent');
@@ -512,7 +551,24 @@ function registerTools(ctx, store, attachments) {
           },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: value.posts.length === 0 ? 'No posts.' : value.posts.map((post) => post.kind === 'tip' ? `${post.id}  TIP  ${post.subject || post.title}  employee=${post.employeeId || '-'}  publisher=${post.publisher || '?'}  session=${post.publisherSessionId || '?'}  task=${post.task || '?'}` : `${post.id}  ${post.title}  (${post.replies} replies)`).join(String.fromCharCode(10)) }],
+      render: (_args, value) => [{
+        type: 'text',
+        text: value.posts.length === 0
+          ? 'No posts.'
+          : value.posts.map((post) => {
+            if (post.kind !== 'tip') return `${post.id}  ${post.title}  (${post.replies} replies)`;
+            const publisher = tipDisplayPublisher(post);
+            return [
+              post.id,
+              'TIP',
+              tipDisplayTitle(post),
+              `employee=${post.employeeId || '-'}`,
+              publisher === '' ? null : `publisher=${publisher}`,
+              `session=${post.publisherSessionId || '?'}`,
+              `task=${post.task || '?'}`,
+            ].filter((part) => part !== null).join('  ');
+          }).join(String.fromCharCode(10)),
+      }],
     },
     execute: async (args) => {
       const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';

@@ -234,6 +234,55 @@ test('list and tip renders show the employee ID and fall back to a dash', async 
   assert.match(legacyText, /\[-\]/);
 });
 
+test('tip and list renders print one employee code per line', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
+  process.env.DSH_PROFILE_DIR = root;
+  const { tools } = await makeContext(root);
+  const text = (definition, value) => definition.output.render({}, value).map((part) => part.text).join('\n');
+  const count = (haystack, needle) => haystack.split(needle).length - 1;
+
+  const prefixed = text(tools.get('dshtips_tip'), {
+    subject: '[S-9WXY] Prefixed log',
+    employeeId: 'S-9WXY',
+    publisher: 'S-9WXY',
+    task: 'k',
+    focus: 'f',
+    createdAt: 0,
+  });
+  assert.equal(count(prefixed, 'S-9WXY'), 1, 'the code appears once when subject and publisher repeat it');
+  assert.match(prefixed, /Prefixed log/);
+  assert.doesNotMatch(prefixed, /— S-9WXY/);
+
+  const named = text(tools.get('dshtips_tip'), {
+    subject: '[S-9WXY] Prefixed log',
+    employeeId: 'S-9WXY',
+    publisher: 'lead',
+    task: 'k',
+    focus: 'f',
+    createdAt: 0,
+  });
+  assert.match(named, /— lead/);
+
+  const withoutTime = text(tools.get('dshtips_tip'), { subject: 'S', employeeId: 'A-AAAA', publisher: 'p', task: 'k', focus: 'f' });
+  assert.match(withoutTime, /unknown time/, 'a missing createdAt must not throw');
+
+  const listText = text(tools.get('dshtips_list'), {
+    posts: [
+      { id: 't1', kind: 'tip', subject: '[A-QK7P] First', title: '[A-QK7P] First', employeeId: 'A-QK7P', publisher: 'A-QK7P', publisherSessionId: 's', task: 'k', replies: 0 },
+      { id: 't2', kind: 'tip', subject: '[A-QK7P] Other code', title: 'x', employeeId: 'S-BBBB', publisher: 'lead', task: 'k', replies: 0 },
+      { id: 't3', kind: 'tip', subject: 'No code', title: 'No code', replies: 0 },
+    ],
+  });
+  const [firstLine, secondLine, thirdLine] = listText.split('\n');
+  assert.equal(count(firstLine, 'A-QK7P'), 1, 'the list line shows the code once');
+  assert.doesNotMatch(firstLine, /publisher=/, 'publisher equal to the code is dropped');
+  assert.equal(count(secondLine, 'A-QK7P'), 1, 'a prefix that names a different code stays');
+  assert.match(secondLine, /employee=S-BBBB/);
+  assert.match(secondLine, /publisher=lead/);
+  assert.match(thirdLine, /employee=-/);
+  assert.equal(count(thirdLine, 'A-'), 0);
+});
+
 test('an Agent can submit one timed tip with subject, publisher, task, post and focus', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
   process.env.DSH_PROFILE_DIR = root;

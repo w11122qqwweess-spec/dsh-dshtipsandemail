@@ -62,6 +62,24 @@ function textOf(node) {
   return '';
 }
 
+const countOf = (haystack, needle) => haystack.split(needle).length - 1;
+
+function nodesByClass(node, className) {
+  const found = [];
+  const walk = (current) => {
+    if (current === null || current === undefined || typeof current !== 'object') return;
+    if (Array.isArray(current)) {
+      current.forEach(walk);
+      return;
+    }
+    const classes = typeof current.props?.className === 'string' ? current.props.className : '';
+    if (classes.split(/\s+/).includes(className)) found.push(current);
+    (current.children ?? []).forEach(walk);
+  };
+  walk(node);
+  return found;
+}
+
 const keyT = (key, params = {}) => (Object.keys(params).length === 0 ? key : `${key}${JSON.stringify(params)}`);
 
 function tip(overrides = {}) {
@@ -234,6 +252,98 @@ test('employee IDs render for A, S, L and null without throwing', () => {
   }
 });
 
+test('a matching [code] title prefix is not printed twice next to the employee ID', () => {
+  assert.equal(internals.withoutCodePrefix('[A-KZ3K] 工号与 Tips 合并', 'A-KZ3K'), '工号与 Tips 合并');
+  assert.equal(internals.withoutCodePrefix('[A-KZ3K] 工号', 'S-BBBB'), '[A-KZ3K] 工号', 'a different code stays informative');
+  assert.equal(internals.withoutCodePrefix('[A-KZ3K] 工号', ''), '[A-KZ3K] 工号', 'without an employee ID the prefix is the only code');
+  assert.equal(internals.withoutCodePrefix('无前缀', 'A-KZ3K'), '无前缀');
+  assert.equal(internals.withoutCodePrefix(null, 'A-KZ3K'), '');
+
+  const post = tip({ employeeId: 'A-KZ3K', subject: '[A-KZ3K] 工号与 Tips 合并', title: '[A-KZ3K] 工号与 Tips 合并' });
+  assert.equal(internals.tipHeading(post), '工号与 Tips 合并');
+
+  const tree = renderForum([post], post.id);
+  const titleText = textOf(nodesByClass(tree, 'dte-item-title')[0]);
+  const rowText = textOf(nodesByClass(tree, 'dte-item-meta')[0]);
+  assert.equal(countOf(titleText, 'A-KZ3K'), 0, 'the title prefix is dropped because the meta carries the code');
+  assert.ok(titleText.includes('工号与 Tips 合并'));
+  assert.equal(countOf(rowText, 'A-KZ3K'), 1, 'the list row shows the code once');
+});
+
+test('publisher is not repeated when it equals the employee ID', () => {
+  assert.equal(internals.tipPublisher(tip({ employeeId: 'A-AAAA', publisher: 'A-AAAA' })), '');
+  assert.equal(internals.tipPublisher(tip({ employeeId: 'A-AAAA', publisher: 'lead' })), 'lead');
+
+  const same = tip({ id: 'p-same', employeeId: 'A-AAAA', publisher: 'A-AAAA', subject: '同码' });
+  const sameTree = renderForum([same], same.id);
+  const sameRow = textOf(nodesByClass(sameTree, 'dte-item-meta')[0]);
+  assert.equal(countOf(sameRow, 'A-AAAA'), 1, 'list row: one identity, not two');
+  assert.doesNotMatch(sameRow, /forum\.publisher/);
+
+  const named = tip({ id: 'p-named', employeeId: 'S-BBBB', publisher: 'lead', subject: '外部发布者' });
+  const namedRow = textOf(nodesByClass(renderForum([named], named.id), 'dte-item-meta')[0]);
+  assert.equal(countOf(namedRow, 'S-BBBB'), 1);
+  assert.match(namedRow, /forum\.publisher: lead/);
+});
+
+test('the tip detail shows the employee ID once, not in both meta and label block', () => {
+  const post = tip({
+    id: 'p-detail',
+    employeeId: 'A-KZ3K',
+    publisher: 'A-KZ3K',
+    subject: '[A-KZ3K] 详情去重',
+    title: '[A-KZ3K] 详情去重',
+    task: '任务',
+    focus: '重点',
+    body: '正文',
+  });
+  const tree = renderForum([post], post.id);
+  const detailText = [
+    ...nodesByClass(tree, 'dte-detail-title'),
+    ...nodesByClass(tree, 'dte-detail-meta'),
+    ...nodesByClass(tree, 'dte-tip-value'),
+  ].map(textOf).join(' | ');
+  assert.equal(countOf(detailText, 'A-KZ3K'), 1, 'detail renders the code exactly once');
+  assert.doesNotMatch(detailText, /forum\.publisher/, 'publisher row is dropped when it repeats the code');
+  assert.ok(detailText.includes('任务'));
+  assert.ok(detailText.includes('重点'));
+
+  const named = tip({ id: 'p-detail-2', employeeId: 'A-KZ3K', publisher: 'lead', subject: '详情' });
+  const namedText = nodesByClass(renderForum([named], named.id), 'dte-tip-value').map(textOf).join(' | ');
+  assert.ok(namedText.includes('lead'));
+});
+
+test('a body that opens with the same code does not copy the detail identity', () => {
+  const post = tip({ id: 'p-body', employeeId: 'A-KZ3K', publisher: 'lead', subject: '正文去重', body: '[A-KZ3K] 日志正文' });
+  const tree = renderForum([post], post.id);
+  const values = nodesByClass(tree, 'dte-tip-value').map(textOf).join(' | ');
+  assert.equal(countOf(values, 'A-KZ3K'), 1, 'the body prefix is dropped, the 工号 value stays');
+  assert.ok(values.includes('日志正文'));
+
+  assert.equal(internals.tipBody(post), '日志正文');
+  assert.equal(
+    internals.tipBody(tip({ employeeId: 'A-KZ3K', body: '[S-BBBB] 引用别人的日志' })),
+    '[S-BBBB] 引用别人的日志',
+    'another agent code is content and stays',
+  );
+  assert.equal(internals.tipBody(tip({ employeeId: null, body: '[A-KZ3K] 无工号正文' })), '[A-KZ3K] 无工号正文');
+});
+
+
+test('legacy L and null employee IDs render one identity line without throwing', () => {
+  const legacy = tip({ id: 'p-l', employeeId: 'L-ABCD', publisher: 'L-ABCD', subject: '[L-ABCD] 旧日志' });
+  const legacyRow = textOf(nodesByClass(renderForum([legacy], legacy.id), 'dte-item-meta')[0]);
+  assert.equal(countOf(legacyRow, 'L-ABCD'), 1);
+  assert.doesNotMatch(legacyRow, /forum\.publisher/);
+
+  const noCode = tip({ id: 'p-null', employeeId: null, publisher: null, subject: '[A-KZ3K] 无工号' });
+  const noCodeTree = renderForum([noCode], noCode.id);
+  const noCodeRow = textOf(nodesByClass(noCodeTree, 'dte-item-meta')[0]);
+  const noCodeTitle = textOf(nodesByClass(noCodeTree, 'dte-item-title')[0]);
+  assert.match(noCodeRow, /forum\.employeeId: -/);
+  assert.equal(countOf(noCodeRow, 'A-KZ3K'), 0, 'the meta never invents a code');
+  assert.ok(noCodeTitle.includes('[A-KZ3K] 无工号'), 'the prefix stays because it is the only code');
+});
 test('legacy tips without tags, replies or employeeId still render', () => {
   const legacy = { id: 'p-legacy', kind: 'tip', title: '旧 TIP', body: '旧正文', createdAt: 2 };
   const text = textOf(renderForum([legacy], legacy.id));

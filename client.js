@@ -242,21 +242,57 @@ window.__ModuleLoader__.load({
       return employeeIdText(post?.author);
     }
 
-    /** Tips carry subject/task/title; any one of them may be absent in older records. */
+    const CODE_PREFIX_RE = /^\s*\[([ASL]-[A-Z2-9]{4})\]\s*/;
+
+    /** The code is printed once per row, so a matching "[A-xxxx]" subject prefix is dropped. */
+    function withoutCodePrefix(value, code) {
+      if (typeof value !== 'string') return '';
+      const match = CODE_PREFIX_RE.exec(value);
+      if (match === null) return value;
+      if (typeof code !== 'string' || code === '' || match[1] !== code) return value;
+      return value.slice(match[0].length);
+    }
+
+    /** A publisher that only repeats the employee ID would render the same code twice. */
+    function tipPublisher(post) {
+      const publisher = publisherText(post);
+      if (publisher === '-' || publisher === employeeIdText(post?.employeeId)) return '';
+      return publisher;
+    }
+
+    /** One identity line per tip row: employee ID once, publisher only when it differs. */
     function tipMeta(post, t, formatTime) {
       const employee = employeeIdText(post.employeeId);
-      const publisher = publisherText(post);
-      const identity = publisher === employee
+      const publisher = tipPublisher(post);
+      const identity = publisher === ''
         ? `${t('forum.employeeId')}: ${employee}`
         : `${t('forum.employeeId')}: ${employee} · ${t('forum.publisher')}: ${publisher}`;
       return `${identity} · ${formatTime(post.createdAt)}`;
     }
 
+    /** Tips carry subject/task/title; any one of them may be absent in older records. */
     function tipHeading(post) {
+      const code = employeeIdText(post?.employeeId);
       for (const candidate of [post?.subject, post?.task, post?.title]) {
-        if (typeof candidate === 'string' && candidate.trim() !== '') return candidate;
+        if (typeof candidate !== 'string') continue;
+        const stripped = withoutCodePrefix(candidate, code === '-' ? '' : code).trim();
+        if (stripped !== '') return stripped;
       }
       return '-';
+    }
+
+    /** Bodies often open with the same code the 工号 field already prints; strip it for display only. */
+    function tipBody(post) {
+      const code = employeeIdText(post?.employeeId);
+      const body = typeof post?.body === 'string' ? post.body : '';
+      return textValue(withoutCodePrefix(body, code === '-' ? '' : code).trim(), '-');
+    }
+
+    /** Any labeled tip field (task, focus) after removing a repeated employee code. */
+    function tipField(post, value) {
+      if (typeof value !== 'string') return '';
+      const code = employeeIdText(post?.employeeId);
+      return withoutCodePrefix(value, code === '-' ? '' : code).trim();
     }
 
     function Field({ label, children }) {
@@ -332,6 +368,7 @@ window.__ModuleLoader__.load({
       const selected = posts.find((post) => post.id === selectedId) || posts[0];
       const selectedTags = safeList(selected?.tags);
       const selectedReplies = safeList(selected?.replies);
+      const selectedPublisher = selected ? tipPublisher(selected) : '';
       useEffect(() => {
         if (!selectedId && posts[0]) setSelectedId(posts[0].id);
       }, [posts, selectedId, setSelectedId]);
@@ -369,21 +406,21 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dte-detail-head' },
               h('div', null,
                 h('h2', { className: 'dte-detail-title' }, selected.kind === 'tip' ? tipHeading(selected) : textValue(selected.title, '-')),
-                h('div', { className: 'dte-detail-meta' }, selected.kind === 'tip' ? tipMeta(selected, t, formatTime) : `${t('forum.by', { author: publisherText(selected) })} · ${formatTime(selected.createdAt)}`),
+                h('div', { className: 'dte-detail-meta' }, selected.kind === 'tip' ? formatTime(selected.createdAt) : `${t('forum.by', { author: publisherText(selected) })} · ${formatTime(selected.createdAt)}`),
                 selectedTags.length > 0 ? h('div', { className: 'dte-tags' }, selectedTags.map((tag) => h('span', { className: 'dte-tag', key: tag }, `#${textValue(tag)}`))) : null,
               ),
             ),
             selected.kind === 'tip' ? h(React.Fragment, null,
               h('div', { className: 'dte-tip-label' }, t('forum.employeeId')),
               h('div', { className: 'dte-tip-value' }, employeeIdText(selected.employeeId)),
-              h('div', { className: 'dte-tip-label' }, t('forum.publisher')),
-              h('div', { className: 'dte-tip-value' }, publisherText(selected)),
+              selectedPublisher === '' ? null : h('div', { className: 'dte-tip-label' }, t('forum.publisher')),
+              selectedPublisher === '' ? null : h('div', { className: 'dte-tip-value' }, selectedPublisher),
               h('div', { className: 'dte-tip-label' }, t('forum.task')),
-              h('div', { className: 'dte-tip-value' }, textValue(selected.task, tipHeading(selected))),
+              h('div', { className: 'dte-tip-value' }, textValue(tipField(selected, selected.task), tipHeading(selected))),
               h('div', { className: 'dte-tip-label' }, t('forum.focus')),
-              h('div', { className: 'dte-tip-value' }, textValue(selected.focus, textValue(selected.body, '-'))),
+              h('div', { className: 'dte-tip-value' }, textValue(tipField(selected, selected.focus), tipBody(selected))),
               h('div', { className: 'dte-tip-label' }, t('forum.post')),
-              h('div', { className: 'dte-tip-value' }, textValue(selected.body, '-')),
+              h('div', { className: 'dte-tip-value' }, tipBody(selected)),
             ) : h('div', { className: 'dte-body' }, textValue(selected.body)),
             h('div', { className: 'dte-replies' },
               h('div', { className: 'dte-item-meta' }, t('forum.replies', { n: selectedReplies.length })),
@@ -783,6 +820,26 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function installQueueSteerFix(ctx) {
+      const fix = () => {
+        for (const dock of document.querySelectorAll('[data-queue-dock]')) {
+          for (const button of dock.querySelectorAll('button[aria-label]')) {
+            const label = button.getAttribute('aria-label') || '';
+            if (!/插话发送|Steer queued message/i.test(label)) continue;
+            const title = button.getAttribute('title') || '';
+            if (!/仅运行中|only while the agent is running/i.test(title)) continue;
+            button.disabled = false;
+            button.removeAttribute('disabled');
+            button.removeAttribute('title');
+          }
+        }
+      };
+      const observer = new MutationObserver(fix);
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'title'] });
+      fix();
+      return () => observer.disconnect();
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
@@ -812,6 +869,10 @@ window.__ModuleLoader__.load({
         employeeIdText,
         publisherText,
         tipHeading,
+        tipPublisher,
+        tipMeta,
+        tipBody,
+        withoutCodePrefix,
         textValue,
         safeList,
         legendText,
