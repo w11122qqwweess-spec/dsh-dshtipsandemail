@@ -12,6 +12,9 @@ window.__ModuleLoader__.load({
         'app.subtitle': '站内公告、讨论和邮件，所有 Session 共享',
         'tab.forum': '贴吧',
         'tab.mail': '邮箱',
+        'tab.identity': '工号',
+        'identity.search': '搜索工号或会话',
+        'identity.empty': '没有可显示的工号',
         'status.live': '同步中',
         'status.offline': '离线',
         'btn.refresh': '刷新',
@@ -65,6 +68,9 @@ window.__ModuleLoader__.load({
         'app.subtitle': 'Shared notes, discussions and mail across Sessions',
         'tab.forum': 'Board',
         'tab.mail': 'Mail',
+        'tab.identity': 'Employee IDs',
+        'identity.search': 'Search employee ID or session',
+        'identity.empty': 'No employee IDs',
         'status.live': 'Live',
         'status.offline': 'Offline',
         'btn.refresh': 'Refresh',
@@ -567,6 +573,37 @@ window.__ModuleLoader__.load({
       return h(Panel, { ...props, currentSessionId: snapshot?.current ?? null });
     }
 
+    function IdentityList({ t }) {
+      const [entries, setEntries] = useState([]);
+      const [query, setQuery] = useState('');
+      const [error, setError] = useState('');
+      useEffect(() => {
+        let alive = true;
+        void (async () => {
+          try {
+            const response = await fetch('/api/dshtipsandemail/agents', { cache: 'no-store' });
+            const data = await response.json();
+            if (alive) setEntries(Array.isArray(data?.entries) ? data.entries : []);
+          } catch {
+            if (alive) setError('不可用');
+          }
+        })();
+        return () => { alive = false; };
+      }, []);
+      const needle = query.trim().toLowerCase();
+      const rows = needle === '' ? entries : entries.filter((entry) => `${entry.employeeId || ''} ${entry.id} ${entry.code || ''}`.toLowerCase().includes(needle));
+      return h('div', { style: { padding: '12px 16px', overflow: 'auto' } },
+        h('input', { value: query, onChange: (event) => setQuery(event.target.value), placeholder: t('identity.search'), style: { width: '100%', boxSizing: 'border-box', marginBottom: '10px', padding: '7px 9px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '7px', background: 'transparent', color: 'inherit' } }),
+        error ? h('div', { className: 'dte-alert' }, error) : null,
+        rows.length === 0 ? h('div', { className: 'dte-empty' }, t('identity.empty')) : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+          rows.map((entry) => h('div', { key: entry.id, style: { display: 'grid', gridTemplateColumns: '92px minmax(0,1fr)', gap: '10px', padding: '7px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)', fontSize: '12px' } },
+            h('strong', { style: { color: 'var(--dsw-alias-state-business-primary)', fontVariantNumeric: 'tabular-nums' } }, entry.employeeId || '—'),
+            h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-secondary)' }, title: entry.id }, `${entry.code || ''}  ${entry.id}`),
+          )),
+        ),
+      );
+    }
+
     function Panel({ ctx, currentSessionId }) {
       const t = useMemo(() => tFactory(ctx), [ctx]);
       const [tab, setTab] = useState('forum');
@@ -699,11 +736,14 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dte-tabs' },
           h('button', { type: 'button', className: `dte-tab${tab === 'forum' ? ' active' : ''}`, onClick: () => setTab('forum') }, `${t('tab.forum')} ${data.stats?.posts ?? 0}`),
           h('button', { type: 'button', className: `dte-tab${tab === 'mail' ? ' active' : ''}`, onClick: () => setTab('mail') }, `${t('tab.mail')} ${unread > 0 ? `(${unread})` : ''}`),
+          h('button', { type: 'button', className: `dte-tab${tab === 'identity' ? ' active' : ''}`, onClick: () => setTab('identity') }, t('tab.identity')),
         ),
         error ? h('div', { className: 'dte-alert', role: 'alert' }, error) : null,
         tab === 'forum'
           ? h(Forum, { t, data, selectedId: selectedPost, setSelectedId: setSelectedPost, busy, onAction: action, onError: () => {} })
-          : h(Mail, { t, data, selectedId: selectedMail, setSelectedId: setSelectedMail, busy, onAction: action, onStart: start, onError: () => {} }),
+          : tab === 'identity'
+            ? h(IdentityList, { t })
+            : h(Mail, { t, data, selectedId: selectedMail, setSelectedId: setSelectedMail, busy, onAction: action, onStart: start, onError: () => {} }),
       );
     }
 
