@@ -122,6 +122,7 @@ test('registers fifteen tools and four authenticated routes', async () => {
     '/api/dshtipsandemail/action',
     '/api/dshtipsandemail/agents',
     '/api/dshtipsandemail/attachment',
+    '/api/dshtipsandemail/identity',
     '/api/dshtipsandemail/state',
   ]);
 });
@@ -156,7 +157,7 @@ test('a tip derives its employee ID from the calling agent codename', async () =
     { subject: 'Auto ID', task: 'Auto ID', body: 'Auto ID body', focus: 'Auto ID focus' },
     { agent: { id: 'session-11111111-1111-1111-1111-111111111111' } },
   );
-  assert.match(tip.employeeId, /^A-[A-Z2-9]{4}$/);
+  assert.match(tip.employeeId, /^E-\d{6}$/);
 });
 
 test('a tip takes no employee ID input and demands a calling agent', async () => {
@@ -171,7 +172,7 @@ test('a tip takes no employee ID input and demands a calling agent', async () =>
   await assert.rejects(() => tip.execute(args, {}), /calling agent/);
   await assert.rejects(() => tip.execute(args, { agent: {} }), /calling agent/);
   const recorded = await tip.execute(args, { agent: { id: 'subagent-44444444-4444-4444-4444-444444444444' } });
-  assert.match(recorded.employeeId, /^S-[A-Z2-9]{4}$/);
+  assert.match(recorded.employeeId, /^E-\d{6}$/);
   assert.equal(recorded.publisher, recorded.employeeId, 'publisher defaults to the derived employee ID');
 });
 
@@ -189,8 +190,8 @@ test('dshtips_list exposes the employee ID and searches by it', async () => {
     { subject: 'Child log', publisher: 'tips-api', task: 'Child log', body: 'Child work', focus: 'Child lesson' },
     { agent: { id: 'subagent-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' } },
   );
-  assert.match(parentTip.employeeId, /^A-[A-Z2-9]{4}$/);
-  assert.match(childTip.employeeId, /^S-[A-Z2-9]{4}$/);
+  assert.match(parentTip.employeeId, /^E-\d{6}$/);
+  assert.match(childTip.employeeId, /^E-\d{6}$/);
   assert.equal(parentTip.publisher, 'lead', 'the display name must not hide the employee ID search');
 
   const byId = await list.execute({ query: parentTip.employeeId });
@@ -210,7 +211,7 @@ test('dshtips_list exposes the employee ID and searches by it', async () => {
 
   const all = await list.execute({ kind: 'tip' });
   assert.equal(all.posts.length, 2);
-  assert.ok(all.posts.every((post) => /^[AS]-[A-Z2-9]{4}$/.test(post.employeeId)));
+  assert.ok(all.posts.every((post) => /^E-\d{6}$/.test(post.employeeId)));
 });
 
 test('list and tip renders show the employee ID and fall back to a dash', async () => {
@@ -414,8 +415,10 @@ test('every live agent and subagent has a mailbox address', async () => {
     'subagent-22222222-2222-2222-2222-222222222222',
   ]);
   assert.deepEqual(directory.entries.map((entry) => entry.kind), ['main', 'subagent']);
-  assert.match(directory.entries[0].code, /^A-[A-Z2-9]{4}$/);
-  assert.match(directory.entries[1].code, /^S-[A-Z2-9]{4}$/);
+  assert.match(directory.entries[0].code, /^A-[A-Z2-9]{4,6}$/);
+  assert.match(directory.entries[1].code, /^S-[A-Z2-9]{4,6}$/);
+  assert.match(directory.entries[0].employeeId, /^E-\d{6}$/);
+  assert.match(directory.entries[1].employeeId, /^E-\d{6}$/);
 });
 
 test('whoami returns the stable A-/S- codename for the calling agent', async () => {
@@ -424,11 +427,13 @@ test('whoami returns the stable A-/S- codename for the calling agent', async () 
   const { tools } = await makeContext(root);
   const main = await tools.get('dshtips_whoami').execute({}, { agent: { id: 'session-11111111-1111-1111-1111-111111111111' } });
   const child = await tools.get('dshtips_whoami').execute({}, { agent: { id: '22222222-2222-2222-2222-222222222222' } });
-  assert.match(main.code, /^A-[A-Z2-9]{4}$/);
-  assert.match(child.code, /^S-[A-Z2-9]{4}$/);
+  assert.match(main.code, /^A-[A-Z2-9]{4,6}$/);
+  assert.match(child.code, /^S-[A-Z2-9]{4,6}$/);
   assert.equal(main.address, 'session-11111111-1111-1111-1111-111111111111');
-  assert.equal(main.employeeId, main.code);
-  assert.equal(child.employeeId, child.code);
+  assert.match(main.employeeId, /^E-\d{6}$/);
+  assert.match(child.employeeId, /^E-\d{6}$/);
+  assert.notEqual(main.employeeId, main.code);
+  assert.notEqual(child.employeeId, child.code);
   assert.ok(tools.get('dshtips_whoami').output.schema.required.includes('employeeId'));
 });
 

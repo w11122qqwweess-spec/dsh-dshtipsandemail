@@ -5,6 +5,9 @@ import vm from 'node:vm';
 
 const CLIENT_SOURCE = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
 
+/** Set by renderHooked(); null means "call the component as a plain function", as older tests do. */
+let hookScope = null;
+
 /** Minimal React surface: enough to call a component as a function and walk its tree. */
 function reactStub() {
   return {
@@ -13,9 +16,32 @@ function reactStub() {
       return { type, props: props ?? {}, children: children.flat() };
     },
     useState(initial) {
-      return [typeof initial === 'function' ? initial() : initial, () => {}];
+      const scope = hookScope;
+      const first = typeof initial === 'function' ? initial() : initial;
+      if (scope === null) return [first, () => {}];
+      const slot = scope.index;
+      scope.index += 1;
+      if (!Object.hasOwn(scope.state, slot)) scope.state[slot] = first;
+      return [scope.state[slot], (next) => {
+        const value = typeof next === 'function' ? next(scope.state[slot]) : next;
+        if (Object.is(value, scope.state[slot])) return;
+        scope.state[slot] = value;
+        scope.dirty = true;
+      }];
     },
-    useEffect() {},
+    useEffect(run, deps) {
+      const scope = hookScope;
+      if (scope === null) return;
+      const slot = scope.index;
+      scope.index += 1;
+      const list = Array.isArray(deps) ? deps.slice() : null;
+      const previous = scope.deps[slot];
+      const changed = list === null || previous === undefined
+        || previous.length !== list.length
+        || list.some((value, index) => !Object.is(value, previous[index]));
+      scope.deps[slot] = list;
+      if (changed) scope.effects.push(run);
+    },
     useMemo(factory) {
       return factory();
     },
@@ -28,18 +54,48 @@ function reactStub() {
   };
 }
 
+/**
+ * One mini React pass loop: render, run the effects whose deps changed, let promises
+ * settle, and re-render while a state setter marked the scope dirty.
+ */
+async function renderHooked(component, props, { passes = 6, settle = 5 } = {}) {
+  const scope = { index: 0, state: {}, deps: {}, effects: [], dirty: false };
+  const cleanups = [];
+  let tree = null;
+  for (let pass = 0; pass < passes; pass += 1) {
+    scope.index = 0;
+    scope.dirty = false;
+    scope.effects = [];
+    hookScope = scope;
+    try {
+      tree = component(props);
+    } finally {
+      hookScope = null;
+    }
+    for (const run of scope.effects) {
+      const cleanup = run();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    }
+    await wait(settle);
+    if (!scope.dirty) break;
+  }
+  return { tree, unmount: () => { for (const cleanup of cleanups) cleanup(); } };
+}
+
 function requireStub(name) {
   if (name === 'react') return reactStub();
   throw new Error(`unexpected require: ${name}`);
 }
 
-function loadClientModule() {
+const DEFAULT_FETCH = async () => ({ ok: true, json: async () => ({ ok: true, entries: [] }) });
+
+function loadClientModule(fetchImpl = DEFAULT_FETCH) {
   let captured = null;
   const sandbox = {
     console,
     setTimeout,
     clearTimeout,
-    fetch: async () => ({ ok: true, json: async () => ({ ok: true, entries: [] }) }),
+    fetch: fetchImpl,
     MutationObserver: class {
       observe() {}
       disconnect() {}
@@ -449,7 +505,7 @@ test('installTeamCodes debounces, ignores its own writes and stops on dispose', 
   assert.equal(fetches, 3, 'a disposed install stops fetching');
 });
 
-test('apply registers only the panel entry and the main panel', () => {
+test('apply registers the panel, the main view and the single header badge', () => {
   const registered = [];
   const effects = [];
   const ctx = {
@@ -473,7 +529,131 @@ test('apply registers only the panel entry and the main panel', () => {
 
   assert.deepEqual(Array.from(client.inject), ['slots', 'locale']);
   client.apply(ctx);
-  assert.deepEqual(registered.map((entry) => entry.name), ['sidebar.panellist', 'main']);
+  assert.deepEqual(
+    registered.map((entry) => entry.name),
+    ['sidebar.panellist', 'main', 'conversation.session.header.utilities'],
+  );
   assert.equal(typeof registered[1].component, 'function');
+
+  const badgeEntries = registered.filter((entry) => entry.name === 'conversation.session.header.utilities');
+  assert.equal(badgeEntries.length, 1, 'the 工号 badge is registered exactly once');
+  assert.equal(badgeEntries[0].id, 'dshtips-employee');
+  assert.equal(badgeEntries[0].component, internals.EmployeeBadge, 'the header utility is the employee badge');
+  assert.equal(registered.filter((entry) => entry.name === 'main').length, 1);
+  assert.match(CLIENT_SOURCE, /installCodePrefixTrim\(ctx\)/, 'the UI-only code-prefix trim stays installed');
   for (const dispose of effects) assert.doesNotThrow(() => dispose());
+});
+
+const SUCCESS_SESSION = 'session-4bc87e6a-1abd-4e6b-91f0-317b251d5d7f';
+
+/** One module instance whose identity request answers with `body` and records every call. */
+function identityModule(body, calls) {
+  return loadClientModule(async (url, options) => {
+    calls.push({ url: String(url), options });
+    return { ok: true, json: async () => body };
+  });
+}
+
+test('the header badge prints the registry 工号 once', async () => {
+  const calls = [];
+  const mod = identityModule({ ok: true, sessionId: SUCCESS_SESSION, employeeId: 'E-000001', code: 'A-ABCDEF' }, calls);
+  const view = await renderHooked(mod.__test__.EmployeeBadge, { sessionId: SUCCESS_SESSION });
+
+  const badges = nodesByClass(view.tree, 'dte-employee-badge');
+  assert.equal(badges.length, 1, 'the header utilities hold exactly one badge');
+  assert.equal(textOf(view.tree), '工号 E-000001');
+  assert.equal(countOf(textOf(view.tree), 'E-000001'), 1, 'the employee ID is printed once');
+  assert.equal(view.tree.props.title, '工号 E-000001');
+  assert.equal(calls.length, 1, 'one identity request per Session');
+  assert.equal(calls[0].url, `/api/dshtipsandemail/identity?sessionId=${SUCCESS_SESSION}`);
+  view.unmount();
+});
+
+test('the badge degrades to 工号 … until the registry answers', async () => {
+  const mod = loadClientModule(() => new Promise(() => {}));
+  const view = await renderHooked(mod.__test__.EmployeeBadge, { sessionId: SUCCESS_SESSION });
+  assert.equal(textOf(view.tree), '工号 …');
+  assert.equal(countOf(textOf(view.tree), 'E-'), 0, 'no employee ID is invented while loading');
+  view.unmount();
+});
+
+test('every identity failure degrades to 工号 …', async () => {
+  const failures = {
+    'network error': async () => { throw new Error('offline'); },
+    'HTTP 500': async () => ({ ok: false, status: 500, json: async () => ({ ok: false, message: 'boom' }) }),
+    'ok:false body': async () => ({ ok: true, json: async () => ({ ok: false, message: 'no id' }) }),
+    'empty employeeId': async () => ({ ok: true, json: async () => ({ ok: true, employeeId: '' }) }),
+    'blank employeeId': async () => ({ ok: true, json: async () => ({ ok: true, employeeId: '   ' }) }),
+    'non-string employeeId': async () => ({ ok: true, json: async () => ({ ok: true, employeeId: 42 }) }),
+    'unreadable body': async () => ({ ok: true, json: async () => { throw new Error('not json'); } }),
+    'null body': async () => ({ ok: true, json: async () => null }),
+  };
+  for (const [label, fetchImpl] of Object.entries(failures)) {
+    const mod = loadClientModule(fetchImpl);
+    const view = await renderHooked(mod.__test__.EmployeeBadge, { sessionId: SUCCESS_SESSION });
+    assert.equal(textOf(view.tree), '工号 …', `${label} degrades the badge`);
+    assert.equal(view.tree.props.title, '工号 …', `${label} degrades the tooltip`);
+    view.unmount();
+  }
+});
+
+test('a missing Session id renders the placeholder and sends no request', async () => {
+  const calls = [];
+  const mod = identityModule({ ok: true, employeeId: 'E-000001' }, calls);
+  for (const sessionId of [undefined, null, '', '   ', 42, {}]) {
+    const view = await renderHooked(mod.__test__.EmployeeBadge, { sessionId });
+    assert.equal(textOf(view.tree), '工号 …', `sessionId ${JSON.stringify(sessionId)} has no request`);
+    view.unmount();
+  }
+  const bare = await renderHooked(mod.__test__.EmployeeBadge, undefined);
+  assert.equal(textOf(bare.tree), '工号 …');
+  bare.unmount();
+  assert.equal(calls.length, 0);
+});
+
+test('the badge value never derives from the Session id or an Agent code', async () => {
+  assert.doesNotMatch(CLIENT_SOURCE, /sessionCode|BADGE_ALPHABET|agentCodename/);
+  assert.match(CLIENT_SOURCE, /\/api\/dshtipsandemail\/identity/);
+  assert.ok(CLIENT_SOURCE.includes('工号 …'), 'the placeholder is part of the source');
+
+  const calls = [];
+  const mod = identityModule({ ok: true, employeeId: 'E-000042', code: 'A-ZZZZZZ' }, calls);
+  const subagent = 'subagent-9a1c2f30-4f0a-4c1e-9d3f-8a7b6c5d4e3f';
+  const view = await renderHooked(mod.__test__.EmployeeBadge, { sessionId: subagent });
+  const text = textOf(view.tree);
+  assert.equal(text, '工号 E-000042');
+  assert.equal(countOf(text, 'A-ZZZZZZ'), 0, 'the Agent audit code is not an employee ID');
+  assert.equal(countOf(text, 'A-'), 0, 'no A-/S- code is hashed out of the Session id');
+  assert.equal(calls[0].url, `/api/dshtipsandemail/identity?sessionId=${subagent}`);
+  view.unmount();
+});
+
+test('employeeBadgeText and fetchEmployeeId never invent a 工号', async () => {
+  assert.equal(internals.employeeBadgeText('E-000001'), '工号 E-000001');
+  assert.equal(internals.employeeBadgeText('  E-000001  '), '工号 E-000001');
+  assert.equal(internals.employeeBadgeText(''), '工号 …');
+  assert.equal(internals.employeeBadgeText('   '), '工号 …');
+  assert.equal(internals.employeeBadgeText(null), '工号 …');
+  assert.equal(internals.employeeBadgeText(undefined), '工号 …');
+  assert.equal(internals.employeeBadgeText(7), '工号 …');
+
+  assert.equal(internals.readEmployeeId({ ok: true, employeeId: 'E-000001' }), 'E-000001');
+  assert.equal(internals.readEmployeeId({ ok: false, employeeId: 'E-000001' }), '');
+  assert.equal(internals.readEmployeeId({ ok: true, employeeId: 42 }), '');
+  assert.equal(internals.readEmployeeId(null), '');
+
+  const calls = [];
+  const fetcher = async (url) => {
+    calls.push(String(url));
+    return { ok: true, json: async () => ({ ok: true, employeeId: ' E-000009 ' }) };
+  };
+  assert.equal(await internals.fetchEmployeeId(SUCCESS_SESSION, fetcher), 'E-000009');
+  assert.deepEqual(calls, [`/api/dshtipsandemail/identity?sessionId=${SUCCESS_SESSION}`]);
+  for (const bad of ['', '   ', null, undefined, 42]) {
+    assert.equal(await internals.fetchEmployeeId(bad, fetcher), '');
+  }
+  assert.equal(calls.length, 1, 'no request without a Session id');
+  assert.equal(await internals.fetchEmployeeId(SUCCESS_SESSION, async () => { throw new Error('offline'); }), '');
+  // No explicit fetch: the module sandbox answers the unrelated /agents payload, which has no employeeId.
+  assert.equal(await internals.fetchEmployeeId(SUCCESS_SESSION, null), '');
 });

@@ -13,6 +13,7 @@ import {
 } from './lib/store.js';
 import { AttachmentStore, MAX_ATTACHMENTS_PER_MAIL, MAX_ATTACHMENT_BYTES, MAX_MAIL_ATTACHMENT_BYTES } from './lib/attachments.js';
 import { agentCodename } from './lib/codename.js';
+import { IdentityStore, isEmployeeId, isSessionKey } from './lib/identity.js';
 
 export const name = 'dsh-dshtipsandemail';
 export const inject = ['tools', 'connection', 'sessionController', 'workingDirectory', 'systemPrompt'];
@@ -95,37 +96,49 @@ function text(value, name, max) {
   return out;
 }
 
-const CODE_PREFIX_RE = /^\s*\[([ASL]-[A-Z2-9]{4})\]\s*/;
+const CODE_PREFIX_RE = /^\s*\[((?:E-\d{6,})|(?:[ASL]-[A-Z2-9]{4,6}))\]\s*/;
 
 /**
- * The employee code belongs on screen once per line. Agents often title a tip with its own
- * "[A-xxxx]" prefix, so the prefix is dropped at display time when it repeats the employee ID.
- * A different code is kept, because then it carries information the employee ID does not.
+ * An employee ID belongs in the identity area, never in a title or a body. Agents often
+ * title a tip with its own "[A-xxxx]" or "[E-000042]" prefix, so the prefix is dropped at
+ * display time whenever it repeats one of the codes the row already owns.
  */
-function withoutCodePrefix(value, code) {
+function withoutCodePrefix(value, codes) {
   if (typeof value !== 'string') return '';
   const match = CODE_PREFIX_RE.exec(value);
   if (match === null) return value;
-  if (typeof code !== 'string' || code === '' || match[1] !== code) return value;
+  const known = Array.isArray(codes) ? codes : [codes];
+  const redundant = known.some((code) => typeof code === 'string' && code !== '' && match[1] === code);
+  if (!redundant) return value;
   return value.slice(match[0].length);
+}
+
+/** Every code a tip row already displays: its employee ID plus its Agent audit code. */
+function tipCodes(post) {
+  const codes = [];
+  for (const candidate of [post?.employeeId, post?.agentCode, post?.code]) {
+    if (typeof candidate !== 'string') continue;
+    const code = candidate.trim();
+    if (code !== '' && !codes.includes(code)) codes.push(code);
+  }
+  return codes;
 }
 
 /** Tip heading for rendered tool output, without a duplicated employee ID prefix. */
 function tipDisplayTitle(post) {
-  const code = typeof post?.employeeId === 'string' ? post.employeeId : '';
   for (const candidate of [post?.subject, post?.title]) {
     if (typeof candidate !== 'string') continue;
-    const stripped = withoutCodePrefix(candidate, code).trim();
+    const stripped = withoutCodePrefix(candidate, tipCodes(post)).trim();
     if (stripped !== '') return stripped;
   }
   return '-';
 }
 
-/** A publisher that merely repeats the employee ID would print the same code twice. */
+/** A publisher that merely repeats an identity code would print the same value twice. */
 function tipDisplayPublisher(post) {
   const publisher = typeof post?.publisher === 'string' ? post.publisher.trim() : '';
   if (publisher === '') return '';
-  if (typeof post?.employeeId === 'string' && publisher === post.employeeId) return '';
+  if (tipCodes(post).includes(publisher)) return '';
   return publisher;
 }
 
@@ -244,10 +257,94 @@ function assertInsideWorkspace(root, target, { allowRoot = false } = {}) {
 
 function employeeLabel(value) {
   const id = String(value ?? '').trim();
+  if (isEmployeeId(id)) return `工号 ${id}`;
   if (id.startsWith('A-')) return `主控 ${id}`;
   if (id.startsWith('S-')) return `子代理 ${id}`;
   if (id.startsWith('L-')) return `历史 ${id}`;
   return id || '-';
+}
+
+/** The one registry row owned by a Session, allocating it on first use. */
+function sessionIdentity(identity, sessionId) {
+  const id = String(sessionId ?? '').trim();
+  const record = identity.get(id);
+  return { sessionId: id, employeeId: record.employeeId, code: agentCodename(id), createdAt: record.createdAt };
+}
+
+/**
+ * A stored tip carries the Agent audit code it was written with. The employee ID is owned
+ * by the registry, so it is resolved from the publisher Session instead of being trusted
+ * from the row. Historical rows from Sessions the registry never saw keep only a code.
+ */
+function tipIdentity(identity, post) {
+  const sessionId = typeof post?.publisherSessionId === 'string' ? post.publisherSessionId.trim() : '';
+  const stored = typeof post?.employeeId === 'string' ? post.employeeId.trim() : '';
+  const record = sessionId === '' ? null : identity.peek(sessionId);
+  const employeeId = record !== null ? record.employeeId : (isEmployeeId(stored) ? stored : '');
+  const code = stored !== '' && !isEmployeeId(stored) ? stored : (sessionId === '' ? '' : agentCodename(sessionId));
+  return { employeeId, code };
+}
+
+/**
+ * Resolve tip rows at the HTTP boundary, so the browser shows `E-000042` without knowing
+ * about the registry. The Agent audit code travels beside it as `agentCode`, and a row the
+ * registry cannot resolve keeps the legacy code it was stored with.
+ */
+function decorateSnapshot(identity, snapshot) {
+  let changed = false;
+  const posts = snapshot.posts.map((post) => {
+    if (post === null || typeof post !== 'object' || post.kind !== 'tip') return post;
+    const { employeeId, code } = tipIdentity(identity, post);
+    const next = {
+      ...post,
+      ...(employeeId === '' ? {} : { employeeId }),
+      ...(code === '' ? {} : { agentCode: code }),
+    };
+    if (next.employeeId === post.employeeId && next.agentCode === post.agentCode) return post;
+    changed = true;
+    return next;
+  });
+  return changed ? { ...snapshot, posts } : snapshot;
+}
+
+/**
+ * Startup reconciliation: drop employee IDs of Sessions that no longer exist.
+ *
+ * Only main Sessions (`session-<uuid>`) can be enumerated after they stop running, so the
+ * prune is scoped to them; a subagent Session is reachable only through its parent and its
+ * mapping must survive until that parent resumes it. Nothing is pruned when enumeration
+ * fails or returns nothing, because a bad answer would renumber live Sessions.
+ */
+async function reconcileIdentities(ctx, identity) {
+  const known = new Set();
+  let authoritative = false;
+  const controller = ctx.get?.('sessionController');
+  if (controller !== undefined && typeof controller.list === 'function') {
+    try {
+      const page = await controller.list({}, new AbortController().signal);
+      const items = Array.isArray(page?.items) ? page.items : [];
+      for (const item of items) {
+        const id = String(item?.sessionId ?? '').trim();
+        if (id !== '') known.add(id);
+      }
+      if (items.length > 0) authoritative = true;
+    } catch {
+      // Enumeration is best-effort: no authority means no pruning.
+    }
+  }
+  const agents = ctx.get?.('agents');
+  if (agents !== undefined && typeof agents.list === 'function') {
+    try {
+      for (const agent of agents.list()) {
+        const id = String(agent?.id ?? '').trim();
+        if (id !== '') known.add(id);
+      }
+    } catch {
+      // A missing agent registry only removes one source of liveness evidence.
+    }
+  }
+  if (!authoritative) return { removed: [], known: known.size, kept: identity.size };
+  return identity.reconcile(known, { scope: 'session-' });
 }
 
 function attachmentMetadata(store, ids) {
@@ -265,7 +362,7 @@ function attachmentMetadata(store, ids) {
   return out;
 }
 
-function registerTools(ctx, store, attachments) {
+function registerTools(ctx, store, attachments, identity) {
   const disposers = [];
   const add = (definition) => {
     definition.parameters = compileSchema(definition.parameters);
@@ -275,13 +372,13 @@ function registerTools(ctx, store, attachments) {
 
   add({
     name: `${TOOL_PREFIX}_tip`,
-    description: 'Submit one concise work log to the shared Tips board after a work turn. Records the task, what changed, verification result, reusable lesson, author and server time. Use it once per task, not per turn.',
+    description: 'Submit one concise work log to the shared Tips board after a work turn. Records the task, what changed, verification result, reusable lesson, author and server time. The employee ID (工号 E-000042) is assigned by the Session registry and the legacy A-/S- code is recorded beside it as an Agent audit code. Use it once per task, not per turn.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
         subject: { type: 'string', description: 'short theme/title of the tip, at most 160 characters' },
-        publisher: { type: 'string', description: 'optional display name; defaults to employeeId, at most 80 characters' },
+        publisher: { type: 'string', description: 'optional display name; defaults to the employee ID, at most 80 characters' },
         task: { type: 'string', description: 'specific task just completed, at most 160 characters' },
         body: { type: 'string', description: 'the actual tip post text, concise, at most 1000 characters' },
         focus: { type: 'string', description: 'single most important lesson or result, at most 280 characters' },
@@ -302,6 +399,7 @@ function registerTools(ctx, store, attachments) {
           id: { type: 'string', required: true },
           subject: { type: 'string', required: true },
           employeeId: { type: 'string', required: true },
+          code: { type: 'string', required: true },
           publisher: { type: 'string', required: true },
           publisherSessionId: { type: 'string' },
           task: { type: 'string', required: true },
@@ -320,7 +418,11 @@ function registerTools(ctx, store, attachments) {
     },
     execute: async (args, exec) => {
       if (exec?.agent?.id === undefined) throw new Error('dshtips_tip requires a calling agent');
-      const employeeId = agentCodename(String(exec.agent.id));
+      const sessionId = String(exec.agent.id);
+      // The registry owns the employee ID; the codename stays a readable audit code.
+      const identityRow = sessionIdentity(identity, sessionId);
+      const employeeId = identityRow.employeeId;
+      const code = identityRow.code;
       const subject = text(args.subject, 'subject', 160);
       const publisher = text(args.publisher ?? employeeId, 'publisher', 80);
       const task = text(args.task, 'task', 160);
@@ -330,16 +432,16 @@ function registerTools(ctx, store, attachments) {
         title: subject,
         body,
         tags: args.tags,
-        author: exec?.agent?.id ?? 'DSH',
+        author: sessionId,
         kind: 'tip',
         subject,
         employeeId,
         publisher,
-        publisherSessionId: exec?.agent?.id ?? null,
+        publisherSessionId: sessionId,
         task,
         focus,
       });
-      return { ok: true, id: post.id, subject: post.subject, employeeId: post.employeeId, publisher: post.publisher, publisherSessionId: post.publisherSessionId, task: post.task, body: post.body, focus: post.focus, author: post.author, createdAt: post.createdAt };
+      return { ok: true, id: post.id, subject: post.subject, employeeId, code, publisher: post.publisher, publisherSessionId: post.publisherSessionId, task: post.task, body: post.body, focus: post.focus, author: post.author, createdAt: post.createdAt };
     },
     isConcurrencySafe: () => false,
     timeoutMs: 10000,
@@ -436,7 +538,7 @@ function registerTools(ctx, store, attachments) {
 
   add({
     name: `${TOOL_PREFIX}_directory`,
-    description: 'List live main agents and subagents with their mailbox addresses. Main agents use session-<uuid>; subagents use subagent-<uuid>.',
+    description: 'List live main agents and subagents with their mailbox addresses and Session employee IDs. Main agents use session-<uuid>; subagents use subagent-<uuid>. `employeeId` is the registry-owned 工号 (E-000042); `code` is the legacy A-/S- Agent audit code.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -457,6 +559,7 @@ function registerTools(ctx, store, attachments) {
               properties: {
                 sessionId: { type: 'string', required: true },
                 address: { type: 'string', required: true },
+                employeeId: { type: 'string', required: true },
                 code: { type: 'string', required: true },
                 kind: { type: 'string', required: true },
                 workspace: { type: 'string', required: true },
@@ -465,7 +568,7 @@ function registerTools(ctx, store, attachments) {
           },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: value.entries.map((entry) => `[${entry.code}] ${entry.kind}  ${entry.address}  workspace=${entry.workspace}`).join(String.fromCharCode(10)) }],
+      render: (_args, value) => [{ type: 'text', text: value.entries.map((entry) => `[${employeeLabel(entry.employeeId)}] ${entry.code} ${entry.kind}  ${entry.address}  workspace=${entry.workspace}`).join(String.fromCharCode(10)) }],
     },
     execute: async () => {
       const agents = ctx.get?.('agents');
@@ -475,10 +578,12 @@ function registerTools(ctx, store, attachments) {
       const entries = agents.list().map((agent) => {
         const id = String(agent.id);
         const workspace = workspaces.find((candidate) => Array.isArray(candidate.sessionIds) && candidate.sessionIds.includes(id));
+        const identityRow = sessionIdentity(identity, id);
         return {
           sessionId: id,
           address: mailboxAddress(id),
-          code: agentCodename(id),
+          employeeId: identityRow.employeeId,
+          code: identityRow.code,
           kind: id.startsWith('session-') ? 'main' : 'subagent',
           workspace: workspace?.title ?? (id.startsWith('session-') ? 'unknown' : 'subagent'),
         };
@@ -539,9 +644,9 @@ function registerTools(ctx, store, attachments) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        query: { type: 'string', description: 'optional text filter over subject/title, body, task, focus, publisher, employeeId (A-/S-/L- code), tags and author' },
+        query: { type: 'string', description: 'optional text filter over subject/title, body, task, focus, publisher, employeeId (E-000042 or a legacy A-/S-/L- code), tags and author' },
         kind: { type: 'string', enum: ['post', 'tip'], description: 'optional entry kind; omit to search both' },
-        publisher: { type: 'string', description: 'optional publisher, employee ID or author substring' },
+        publisher: { type: 'string', description: 'optional publisher, employee ID, Agent audit code or author substring' },
         limit: { type: 'integer', description: '1-30, default 10' },
       },
     },
@@ -569,6 +674,7 @@ function registerTools(ctx, store, attachments) {
                 subject: { type: 'string' },
                 publisher: { type: 'string' },
                 employeeId: { type: 'string' },
+                code: { type: 'string' },
                 publisherSessionId: { type: 'string' },
                 task: { type: 'string' },
                 focus: { type: 'string' },
@@ -589,6 +695,7 @@ function registerTools(ctx, store, attachments) {
               'TIP',
               tipDisplayTitle(post),
               `employee=${post.employeeId || '-'}`,
+              `code=${post.code || '-'}`,
               publisher === '' ? null : `publisher=${publisher}`,
               `session=${post.publisherSessionId || '?'}`,
               `task=${post.task || '?'}`,
@@ -602,11 +709,12 @@ function registerTools(ctx, store, attachments) {
       const kind = args.kind === 'tip' || args.kind === 'post' ? args.kind : '';
       const limit = Number.isInteger(args.limit) ? Math.min(30, Math.max(1, args.limit)) : 10;
       const posts = store.snapshot().posts
-        .filter((post) => kind === '' || (post.kind === 'tip' ? 'tip' : 'post') === kind)
-        .filter((post) => publisher === '' || `${post.publisher || ''}\n${post.employeeId || ''}\n${post.author}`.toLowerCase().includes(publisher))
-        .filter((post) => query === '' || `${post.subject || ''}\n${post.title}\n${post.body}\n${post.task || ''}\n${post.focus || ''}\n${post.publisher || ''}\n${post.employeeId || ''}\n${post.author}\n${post.tags.join(' ')}`.toLowerCase().includes(query))
+        .map((post) => ({ post, ...(post.kind === 'tip' ? tipIdentity(identity, post) : { employeeId: '', code: '' }) }))
+        .filter((row) => kind === '' || (row.post.kind === 'tip' ? 'tip' : 'post') === kind)
+        .filter((row) => publisher === '' || `${row.post.publisher || ''}\n${row.employeeId}\n${row.code}\n${row.post.author}`.toLowerCase().includes(publisher))
+        .filter((row) => query === '' || `${row.post.subject || ''}\n${row.post.title}\n${row.post.body}\n${row.post.task || ''}\n${row.post.focus || ''}\n${row.post.publisher || ''}\n${row.employeeId}\n${row.code}\n${row.post.author}\n${row.post.tags.join(' ')}`.toLowerCase().includes(query))
         .slice(0, limit)
-        .map((post) => ({
+        .map(({ post, employeeId, code }) => ({
           id: post.id,
           title: post.title,
           body: post.body.length > 4000 ? `${post.body.slice(0, 4000)}…` : post.body,
@@ -616,7 +724,9 @@ function registerTools(ctx, store, attachments) {
           replies: post.replies.length,
           kind: post.kind === 'tip' ? 'tip' : 'post',
           ...(post.subject ? { subject: post.subject } : {}),
-          ...(post.employeeId ? { employeeId: post.employeeId } : {}),
+          ...(post.employeeId ? { employeeId: employeeId || post.employeeId } : {}),
+          ...(employeeId && !post.employeeId ? { employeeId } : {}),
+          ...(code ? { code } : {}),
           ...(post.publisher ? { publisher: post.publisher } : {}),
           ...(post.publisherSessionId ? { publisherSessionId: post.publisherSessionId } : {}),
           ...(post.task ? { task: post.task } : {}),
@@ -753,6 +863,7 @@ function registerTools(ctx, store, attachments) {
       additionalProperties: false,
       properties: {
         sessionIds: { type: 'array', items: { type: 'string' } },
+        strip: { type: 'boolean', description: 'remove existing [A-/S-/L-xxxx] title prefixes instead of adding them' },
       },
     },
     output: {
@@ -771,6 +882,7 @@ function registerTools(ctx, store, attachments) {
       render: (_args, value) => [{ type: 'text', text: `tagged=${value.tagged.length} failed=${value.failed.length}` }],
     },
     execute: async (args) => {
+      if (args?.strip !== true) return { ok: true, tagged: [], failed: [] };
       const sc = ctx.get?.('sessionController');
       if (sc === undefined || typeof sc.list !== 'function' || typeof sc.inspect !== 'function' || typeof sc.rename !== 'function') throw new Error('session controller is unavailable');
       const list = await sc.list({}, new AbortController().signal);
@@ -785,7 +897,15 @@ function registerTools(ctx, store, attachments) {
           const inspection = await sc.inspect(sessionId);
           const titleEvent = inspection.events.findLast((event) => event.type === 'session/title');
           const title = titleEvent?.data?.title;
-          if (typeof title !== 'string' || title === '' || /^\[[AS]-[A-Z2-9]{4}\]/.test(title)) continue;
+          if (typeof title !== 'string' || title === '') continue;
+          if (args?.strip === true) {
+            const stripped = title.replace(/^\[[ASL]-[A-Z2-9]{4,6}\]\s*/, '');
+            if (stripped === title || stripped === '') continue;
+            await sc.rename({ sessionId, title: stripped });
+            tagged.push({ sessionId, code });
+            continue;
+          }
+          if (/^\[[AS]-[A-Z2-9]{4,6}\]/.test(title)) continue;
           await sc.rename({ sessionId, title: `[${code}] ${title}` });
           tagged.push({ sessionId, code });
         } catch {
@@ -798,7 +918,7 @@ function registerTools(ctx, store, attachments) {
             const inspection = await sc.inspect(sessionId);
             const titleEvent = inspection.events.findLast((event) => event.type === 'session/title');
             const title = titleEvent?.data?.title;
-            if (typeof title === 'string' && title !== '' && !/^\[[AS]-[A-Z2-9]{4}\]/.test(title)) {
+            if (typeof title === 'string' && title !== '' && !/^\[[AS]-[A-Z2-9]{4,6}\]/.test(title)) {
               await sc.rename({ sessionId, title: `[${code}] ${title}` });
               tagged.push({ sessionId, code });
             }
@@ -816,7 +936,7 @@ function registerTools(ctx, store, attachments) {
 
   add({
     name: `${TOOL_PREFIX}_whoami`,
-    description: 'Return the current agent employee ID (stable short codename) and mailbox address. employeeId and code carry the same value; main agents use A-xxxx, subagents use S-xxxx.',
+    description: 'Return the current Session employee ID (工号 E-000042, assigned once by the registry), its legacy A-/S- Agent audit code, and the mailbox address. The employee ID never changes for a Session and is never derived from the Session hash.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -830,17 +950,18 @@ function registerTools(ctx, store, attachments) {
           ok: { type: 'boolean', required: true },
           sessionId: { type: 'string', required: true },
           address: { type: 'string', required: true },
-          code: { type: 'string', required: true },
           employeeId: { type: 'string', required: true },
+          code: { type: 'string', required: true },
+          createdAt: { type: 'integer' },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: `[${employeeLabel(value.employeeId || value.code)}] ${value.address}` }],
+      render: (_args, value) => [{ type: 'text', text: `[${employeeLabel(value.employeeId)}] ${value.code} ${value.address}` }],
     },
     execute: async (_args, exec) => {
       const sessionId = exec?.agent?.id;
       if (sessionId === undefined) throw new Error('whoami requires a calling agent');
-      const employeeId = agentCodename(String(sessionId));
-      return { ok: true, sessionId: String(sessionId), address: mailboxAddress(String(sessionId)), code: employeeId, employeeId };
+      const identityRow = sessionIdentity(identity, String(sessionId));
+      return { ok: true, sessionId: identityRow.sessionId, address: mailboxAddress(identityRow.sessionId), employeeId: identityRow.employeeId, code: identityRow.code, createdAt: identityRow.createdAt };
     },
     isConcurrencySafe: () => true,
     timeoutMs: 5000,
@@ -1046,7 +1167,7 @@ function registerTools(ctx, store, attachments) {
   };
 }
 
-function registerRoutes(ctx, store, attachments) {
+function registerRoutes(ctx, store, attachments, identity) {
   const routes = [
     ctx.connection.fetch.register({
       path: '/api/dshtipsandemail/attachment',
@@ -1099,7 +1220,19 @@ function registerRoutes(ctx, store, attachments) {
         if (request.method !== 'GET') return failure(405, 'DSHTIPS_METHOD', 'method not allowed');
         const agents = ctx.get?.('agents');
         if (agents === undefined || typeof agents.list !== 'function') return json({ ok: true, entries: [] });
-        return json({ ok: true, entries: agents.list().map((agent) => ({ id: String(agent.id), code: agentCodename(String(agent.id)) })) });
+        const entries = [];
+        for (const agent of agents.list()) {
+          const id = String(agent.id);
+          let employeeId = '';
+          try {
+            employeeId = sessionIdentity(identity, id).employeeId;
+          } catch {
+            // A failed allocation must not blank the whole directory.
+            employeeId = '';
+          }
+          entries.push({ id, code: agentCodename(id), ...(employeeId === '' ? {} : { employeeId }) });
+        }
+        return json({ ok: true, entries });
       },
     }),
     ctx.connection.fetch.register({
@@ -1108,7 +1241,26 @@ function registerRoutes(ctx, store, attachments) {
       requestBody: 'buffered',
       fetch: async (request) => {
         if (request.method !== 'GET') return failure(405, 'DSHTIPS_METHOD', 'method not allowed');
-        return json({ ok: true, value: store.snapshot() });
+        return json({ ok: true, value: decorateSnapshot(identity, store.snapshot()) });
+      },
+    }),
+    ctx.connection.fetch.register({
+      path: '/api/dshtipsandemail/identity',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        if (request.method !== 'GET') return failure(405, 'DSHTIPS_METHOD', 'method not allowed');
+        const sessionId = (new URL(request.url).searchParams.get('sessionId') ?? '').trim();
+        if (sessionId === '') return failure(400, 'DSHTIPS_IDENTITY_MISSING', 'sessionId is required');
+        if (!isSessionKey(sessionId)) return failure(400, 'DSHTIPS_IDENTITY_INVALID', 'sessionId must be a Session id (session-<uuid>, subagent-<uuid> or <uuid>)');
+        const cached = identity.peek(sessionId) !== null;
+        let row;
+        try {
+          row = sessionIdentity(identity, sessionId);
+        } catch (error) {
+          return failure(500, 'DSHTIPS_IDENTITY_FAILED', error instanceof Error ? error.message : 'employee ID could not be allocated');
+        }
+        return json({ ok: true, sessionId: row.sessionId, employeeId: row.employeeId, code: row.code, createdAt: row.createdAt, cached });
       },
     }),
     ctx.connection.fetch.register({
@@ -1138,7 +1290,7 @@ function registerRoutes(ctx, store, attachments) {
             if (body.deliver !== false) {
               sessionId = await startSessionFromMail(ctx, store, message, typeof body.sessionId === 'string' ? body.sessionId : undefined, { delivery: true, userConfirmed: true });
             }
-            return json({ ok: true, sessionId, value: store.snapshot() });
+            return json({ ok: true, sessionId, value: decorateSnapshot(identity, store.snapshot()) });
           } else if (body.action === 'replyMail') {
             store.replyMail({ messageId: text(body.messageId, 'messageId', 120), body: text(body.body, 'body', MAX_BODY), from: '我', attachments: attachmentMetadata(attachments, body.attachmentIds) });
           } else if (body.action === 'read') {
@@ -1149,11 +1301,11 @@ function registerRoutes(ctx, store, attachments) {
             if (!current) return failure(404, 'DSHTIPS_NOT_FOUND', 'message not found');
             const targetSessionId = typeof body.sessionId === 'string' && body.sessionId !== '' ? body.sessionId : undefined;
             const sessionId = await startSessionFromMail(ctx, store, current, targetSessionId, { userConfirmed: true, targetSessionId });
-            return json({ ok: true, sessionId, value: store.snapshot() });
+            return json({ ok: true, sessionId, value: decorateSnapshot(identity, store.snapshot()) });
           } else {
             return failure(400, 'DSHTIPS_BAD_ACTION', 'unknown action');
           }
-          return json({ ok: true, value: store.snapshot() });
+          return json({ ok: true, value: decorateSnapshot(identity, store.snapshot()) });
         } catch (error) {
           return failure(400, 'DSHTIPS_ACTION_FAILED', error instanceof Error ? error.message : 'action failed');
         }
@@ -1168,6 +1320,8 @@ function registerRoutes(ctx, store, attachments) {
 export function apply(ctx) {
   const store = new TipsAndEmailStore();
   const attachments = new AttachmentStore(path.join(path.dirname(store.file), 'attachments'));
+  // One Session owns exactly one employee ID; the registry is the only source of truth.
+  const identity = new IdentityStore();
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'dshtips-task-tips',
     order: 870,
@@ -1175,14 +1329,26 @@ export function apply(ctx) {
       '## Agent codenames',
       'Every Agent and subagent has a stable short codename: main agents `A-xxxx`, subagents `S-xxxx`. `dshtips_directory` lists all codes; `dshtips_whoami` returns your own.',
       'Prefix every user-visible status line, work-log subject, and handoff with `[CODE]`. When spawning a subagent, include its code in the task and require it to use that code.',
+      '## Employee IDs',
+      'Every Session also owns one monotonic employee ID (工号) in the form `E-000042`, assigned by the Session registry and never reused after a Session is deleted. `dshtips_whoami` returns your `employeeId` next to your legacy `code`; subagents and their parents each have their own employee ID.',
+      'The employee ID is display-only: never put it in a Session title, a tip subject, or a message body, and never fill it in by hand.',
       '## Work log / Tips',
       'After every work turn that changed files, ran commands, diagnosed an issue, or completed a task, proactively call `dshtips_tip` exactly once before your final answer.',
       'This is a work log, not a greeting: the tool records your 工号 automatically; `subject` is the task/theme; `publisher` is an optional human display name; `task` names the specific work; `body` states what was done, the verification result, and any blocker or next step; `focus` is the single reusable lesson. The tool records server time.',
-      'The tool records your employee ID (工号) automatically from the calling agent session as A-xxxx or S-xxxx; do not fill it manually. Maximize information density: aim for 200-400 characters, 3-5 concrete facts or bullets, no preamble, no restating the task, no generic advice. Include a path, command, version, or error only when it is reusable. Never paste full command output.',
+      'The tool records your employee ID (工号, `E-000042`) and your Agent audit code (`A-xxxx` / `S-xxxx`) automatically from the calling Session; do not fill either in manually. Maximize information density: aim for 200-400 characters, 3-5 concrete facts or bullets, no preamble, no restating the task, no generic advice. Include a path, command, version, or error only when it is reusable. Never paste full command output.',
       'Add the `worklog` tag when the entry is primarily a work log. Do not include secrets, and do not submit duplicate entries for the same task.',
-      'Skip logs only for pure conversation, greetings, or work that has not started. Other Agents can search logs with `dshtips_list` using `query`, `kind: "tip"`, `publisher`, an employee ID (工号 such as `A-xxxx`), or tags before starting related work.',
+      'Skip logs only for pure conversation, greetings, or work that has not started. Other Agents can search logs with `dshtips_list` using `query`, `kind: "tip"`, `publisher`, an employee ID (工号 such as `E-000042`), an Agent audit code (`A-xxxx`), or tags before starting related work.',
     ].join('\n'),
   }));
-  ctx.effect(() => registerTools(ctx, store, attachments));
-  ctx.effect(() => registerRoutes(ctx, store, attachments));
+  ctx.effect(() => registerTools(ctx, store, attachments, identity));
+  ctx.effect(() => registerRoutes(ctx, store, attachments, identity));
+  ctx.effect(() => {
+    // Reconciliation runs in the background: a failed enumeration never blocks the plug-in,
+    // and a disposed context never writes to the registry.
+    let disposed = false;
+    Promise.resolve()
+      .then(() => (disposed ? undefined : reconcileIdentities(ctx, identity)))
+      .catch(() => undefined);
+    return () => { disposed = true; };
+  });
 }

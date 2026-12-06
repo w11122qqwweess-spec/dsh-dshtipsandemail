@@ -242,7 +242,7 @@ window.__ModuleLoader__.load({
       return employeeIdText(post?.author);
     }
 
-    const CODE_PREFIX_RE = /^\s*\[([ASL]-[A-Z2-9]{4})\]\s*/;
+    const CODE_PREFIX_RE = /^\s*\[([ASL]-[A-Z2-9]{4,6})\]\s*/;
 
     /** The code is printed once per row, so a matching "[A-xxxx]" subject prefix is dropped. */
     function withoutCodePrefix(value, code) {
@@ -828,9 +828,79 @@ window.__ModuleLoader__.load({
       };
     }
 
+    // The 工号 is assigned by the Session registry; this client only asks for it and renders the
+    // answer. A Session id is never hashed into an employee ID, and the A-/S- audit code of an
+    // Agent is never borrowed as one.
+    const IDENTITY_ROUTE = '/api/dshtipsandemail/identity';
+    const EMPLOYEE_BADGE_EMPTY = '工号 …';
+
+    /** `工号 E-000042`, or the ellipsis badge when the registry has not answered. */
+    function employeeBadgeText(value) {
+      const id = typeof value === 'string' ? value.trim() : '';
+      return id === '' ? EMPLOYEE_BADGE_EMPTY : `工号 ${id}`;
+    }
+
+    /** Only `{ ok: true, employeeId: 'E-000042' }` carries a 工号; anything else stays empty. */
+    function readEmployeeId(body) {
+      if (!body || body.ok !== true) return '';
+      return typeof body.employeeId === 'string' ? body.employeeId.trim() : '';
+    }
+
+    /**
+     * One request per Session: `<IDENTITY_ROUTE>?sessionId=<id>`. Every failure — no id,
+     * no fetch, network error, bad status, `ok: false`, unreadable body — resolves to ''
+     * so the badge can degrade instead of inventing an employee ID.
+     */
+    async function fetchEmployeeId(sessionId, fetchImpl) {
+      const id = typeof sessionId === 'string' ? sessionId.trim() : '';
+      if (id === '') return '';
+      const run = typeof fetchImpl === 'function'
+        ? fetchImpl
+        : (typeof fetch === 'function' ? fetch : null);
+      if (run === null) return '';
+      try {
+        const response = await run(`${IDENTITY_ROUTE}?sessionId=${encodeURIComponent(id)}`, { cache: 'no-store' });
+        if (!response || response.ok !== true) return '';
+        return readEmployeeId(await response.json());
+      } catch {
+        return '';
+      }
+    }
+
+    function employeeBadgeNode(employeeId) {
+      const text = employeeBadgeText(employeeId);
+      return h('span', {
+        className: 'dte-employee-badge',
+        'data-dte-employee-id': 'header',
+        title: text,
+        style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap' },
+      }, text);
+    }
+
+    /**
+     * The one 工号 badge of a Session header. The displayed value is always the registry's
+     * answer for the open Session; while the request is in flight, and after any failure,
+     * the badge degrades to `工号 …` instead of printing a derived code.
+     */
+    function EmployeeBadge(props) {
+      const sessionId = typeof props?.sessionId === 'string' ? props.sessionId.trim() : '';
+      const [employeeId, setEmployeeId] = useState('');
+      useEffect(() => {
+        let alive = true;
+        setEmployeeId('');
+        if (sessionId === '') return () => { alive = false; };
+        void (async () => {
+          const value = await fetchEmployeeId(sessionId);
+          if (alive) setEmployeeId(value);
+        })();
+        return () => { alive = false; };
+      }, [sessionId, fetchEmployeeId]);
+      return employeeBadgeNode(employeeId);
+    }
+
     function installCodePrefixTrim(ctx) {
       if (typeof document === 'undefined' || typeof MutationObserver === 'undefined' || typeof NodeFilter === 'undefined') return () => {};
-      const prefix = /^\[[ASL]-[A-Z2-9]{4}\]\s*/;
+      const prefix = /^\[[ASL]-[A-Z2-9]{4,6}\]\s*/;
       let scheduled = false;
       const trim = () => {
         if (scheduled) return;
@@ -898,6 +968,11 @@ window.__ModuleLoader__.load({
           key: 'dshtipsandemail',
         }, (props) => h(PanelSession, { ...props, ctx }))));
         ctx.effect(() => installTeamCodes());
+        ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+          name: 'conversation.session.header.utilities',
+          id: 'dshtips-employee',
+          order: 5,
+        }, EmployeeBadge)));
         ctx.effect(() => installCodePrefixTrim(ctx));
         ctx.effect(() => installQueueSteerFix(ctx));
       },
@@ -915,6 +990,11 @@ window.__ModuleLoader__.load({
         legendText,
         syncTeamLegends,
         installTeamCodes,
+        employeeBadgeText,
+        employeeBadgeNode,
+        fetchEmployeeId,
+        readEmployeeId,
+        EmployeeBadge,
         Forum,
         Mail,
       },
