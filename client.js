@@ -923,13 +923,15 @@ window.__ModuleLoader__.load({
      * the badge degrades to `工号 …` instead of printing a derived code.
      */
     let employeeDirectoryPromise = null;
-    function loadEmployeeDirectory() {
-      if (employeeDirectoryPromise === null) {
-        employeeDirectoryPromise = fetch('/api/dshtipsandemail/identities', { cache: 'no-store' })
-          .then((response) => response.ok ? response.json() : { entries: [] })
-          .then((data) => new Map((Array.isArray(data?.entries) ? data.entries : []).map((entry) => [entry.id, entry.employeeId || ''])))
-          .catch(() => new Map());
-      }
+    let employeeDirectoryAt = 0;
+    function loadEmployeeDirectory({ force = false } = {}) {
+      const fresh = employeeDirectoryPromise !== null && Date.now() - employeeDirectoryAt < 1500;
+      if (!force && fresh) return employeeDirectoryPromise;
+      employeeDirectoryAt = Date.now();
+      employeeDirectoryPromise = fetch('/api/dshtipsandemail/identities', { cache: 'no-store' })
+        .then((response) => response.ok ? response.json() : { entries: [] })
+        .then((data) => new Map((Array.isArray(data?.entries) ? data.entries : []).map((entry) => [entry.id, entry.employeeId || ''])))
+        .catch(() => new Map());
       return employeeDirectoryPromise;
     }
 
@@ -939,7 +941,15 @@ window.__ModuleLoader__.load({
         let alive = true;
         setEmployeeId('');
         if (typeof sessionId !== 'string' || sessionId === '') return () => { alive = false; };
-        void loadEmployeeDirectory().then((directory) => { if (alive) setEmployeeId(directory.get(sessionId) || ''); });
+        void loadEmployeeDirectory().then(async (directory) => {
+          if (directory.get(sessionId)) {
+            if (alive) setEmployeeId(directory.get(sessionId));
+            return;
+          }
+          // A newly created conversation is not in the last directory snapshot.
+          const refreshed = await loadEmployeeDirectory({ force: true });
+          if (alive) setEmployeeId(refreshed.get(sessionId) || '');
+        });
         return () => { alive = false; };
       }, [sessionId]);
       return employeeId;
