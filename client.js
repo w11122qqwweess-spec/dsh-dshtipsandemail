@@ -922,6 +922,48 @@ window.__ModuleLoader__.load({
      * answer for the open Session; while the request is in flight, and after any failure,
      * the badge degrades to `工号 …` instead of printing a derived code.
      */
+    let employeeDirectoryPromise = null;
+    function loadEmployeeDirectory() {
+      if (employeeDirectoryPromise === null) {
+        employeeDirectoryPromise = fetch('/api/dshtipsandemail/agents', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() : { entries: [] })
+          .then((data) => new Map((Array.isArray(data?.entries) ? data.entries : []).map((entry) => [entry.id, entry.employeeId || ''])))
+          .catch(() => new Map());
+      }
+      return employeeDirectoryPromise;
+    }
+
+    function useEmployeeId(sessionId) {
+      const [employeeId, setEmployeeId] = useState('');
+      useEffect(() => {
+        let alive = true;
+        setEmployeeId('');
+        if (typeof sessionId !== 'string' || sessionId === '') return () => { alive = false; };
+        void loadEmployeeDirectory().then((directory) => { if (alive) setEmployeeId(directory.get(sessionId) || ''); });
+        return () => { alive = false; };
+      }, [sessionId]);
+      return employeeId;
+    }
+
+    function employeeMarkText(employeeId) {
+      if (typeof employeeId !== 'string' || !/^E-\d{6}$/.test(employeeId)) return '';
+      return `E${employeeId.slice(2).replace(/^0+/, '') || '0'}`;
+    }
+
+    function SessionEmployeeMark(props) {
+      const employeeId = useEmployeeId(props.sessionId);
+      const mark = employeeMarkText(employeeId);
+      return mark === '' ? null : h('span', {
+        title: `工号 ${employeeId}`,
+        style: { fontSize: '7px', fontWeight: 700, lineHeight: 1, color: 'var(--dsw-alias-label-tertiary)', letterSpacing: '-0.2px' },
+      }, mark);
+    }
+
+    function SessionEmployeeHover(props) {
+      const employeeId = useEmployeeId(props.sessionId);
+      return h('div', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' } }, employeeId === '' ? '工号 —' : `工号 ${employeeId}`);
+    }
+
     function EmployeeBadge(props) {
       const sessionId = typeof props?.sessionId === 'string' ? props.sessionId.trim() : '';
       const [employeeId, setEmployeeId] = useState('');
@@ -1013,6 +1055,16 @@ window.__ModuleLoader__.load({
           id: 'dshtips-employee',
           order: 5,
         }, EmployeeBadge)));
+        ctx.effect(() => ctx.slots.inject('sidebar.session.row.leading', () => ctx.slots.register({
+          name: 'sidebar.session.row.leading',
+          id: 'dshtips-employee-mark',
+          order: 5,
+        }, SessionEmployeeMark)));
+        ctx.effect(() => ctx.slots.inject('sidebar.session.row.hover', () => ctx.slots.register({
+          name: 'sidebar.session.row.hover',
+          id: 'dshtips-employee-hover',
+          order: 5,
+        }, SessionEmployeeHover)));
         ctx.effect(() => installCodePrefixTrim(ctx));
         ctx.effect(() => installQueueSteerFix(ctx));
       },

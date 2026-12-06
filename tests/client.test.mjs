@@ -267,15 +267,15 @@ function addTeamPanel(document) {
   return panel;
 }
 
-test('client declares the panel slots and no duplicate session-row codename', async () => {
+test('client declares panel slots and employee marks in session rows', async () => {
   assert.match(CLIENT_SOURCE, /id:\s*'dsh-dshtipsandemail'/);
   assert.match(CLIENT_SOURCE, /name:\s*'sidebar\.panellist'/);
   assert.match(CLIENT_SOURCE, /id:\s*'dshtipsandemail'/);
   assert.match(CLIENT_SOURCE, /name:\s*'main'/);
   assert.match(CLIENT_SOURCE, /key:\s*'dshtipsandemail'/);
   assert.match(CLIENT_SOURCE, /installTeamCodes/);
-  // The codename lives once per session row, in the "[A-xxxx]" title prefix; no badge slot.
-  assert.doesNotMatch(CLIENT_SOURCE, /sidebar\.session\.row\.(?:leading|hover)/);
+  assert.match(CLIENT_SOURCE, /sidebar\.session\.row\.leading/);
+  assert.match(CLIENT_SOURCE, /sidebar\.session\.row\.hover/);
   assert.doesNotMatch(CLIENT_SOURCE, /dangerouslySetInnerHTML|new Function|eval\(/);
   assert.equal(CLIENT_SOURCE.match(/'mail\.attachments':/g)?.length, 2, 'both dictionaries carry the attachments label');
 });
@@ -531,7 +531,7 @@ test('apply registers the panel, the main view and the single header badge', () 
   client.apply(ctx);
   assert.deepEqual(
     registered.map((entry) => entry.name),
-    ['sidebar.panellist', 'main', 'conversation.session.header.utilities'],
+    ['sidebar.panellist', 'main', 'conversation.session.header.utilities', 'sidebar.session.row.leading', 'sidebar.session.row.hover'],
   );
   assert.equal(typeof registered[1].component, 'function');
 
@@ -539,6 +539,8 @@ test('apply registers the panel, the main view and the single header badge', () 
   assert.equal(badgeEntries.length, 1, 'the 工号 badge is registered exactly once');
   assert.equal(badgeEntries[0].id, 'dshtips-employee');
   assert.equal(badgeEntries[0].component, internals.EmployeeBadge, 'the header utility is the employee badge');
+  assert.equal(registered.filter((entry) => entry.name === 'sidebar.session.row.leading').length, 1);
+  assert.equal(registered.filter((entry) => entry.name === 'sidebar.session.row.hover').length, 1);
   assert.equal(registered.filter((entry) => entry.name === 'main').length, 1);
   assert.match(CLIENT_SOURCE, /installCodePrefixTrim\(ctx\)/, 'the UI-only code-prefix trim stays installed');
   for (const dispose of effects) assert.doesNotThrow(() => dispose());
