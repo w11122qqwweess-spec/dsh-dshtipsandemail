@@ -51,6 +51,20 @@ test('marks mail read and started idempotently at the storage layer', async () =
   assert.equal(snapshot.messages[0].startedSessionId, 'session-123');
 });
 
+test('backfills employee IDs for legacy tips from their publisher session', async () => {
+  const file = await tempFile();
+  await fs.writeFile(file, JSON.stringify({
+    version: 1,
+    posts: [{
+      id: 'p-legacy', title: 'Legacy', body: 'body', tags: [], author: 'session-11111111-1111-1111-1111-111111111111', createdAt: 1,
+      kind: 'tip', subject: 'Legacy', publisher: 'old', publisherSessionId: 'session-11111111-1111-1111-1111-111111111111', task: 't', focus: 'f', replies: [],
+    }],
+    messages: [],
+  }));
+  const store = new TipsAndEmailStore(file);
+  assert.match(store.snapshot().posts[0].employeeId, /^A-[A-Z2-9]{4}$/);
+});
+
 test('rejects empty, oversized and malformed input', async () => {
   const file = await tempFile();
   const store = new TipsAndEmailStore(file);

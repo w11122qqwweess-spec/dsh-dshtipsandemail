@@ -12,6 +12,7 @@ import {
   TipsAndEmailStore,
 } from './lib/store.js';
 import { AttachmentStore, MAX_ATTACHMENTS_PER_MAIL, MAX_ATTACHMENT_BYTES, MAX_MAIL_ATTACHMENT_BYTES } from './lib/attachments.js';
+import { agentCodename } from './lib/codename.js';
 
 export const name = 'dsh-dshtipsandemail';
 export const inject = ['tools', 'connection', 'sessionController', 'workingDirectory', 'systemPrompt'];
@@ -192,23 +193,6 @@ async function startSessionFromMail(ctx, store, message, currentSessionId, { del
   }
   store.markStarted(message.id, sessionId);
   return sessionId;
-}
-
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-function agentCodename(sessionId) {
-  const id = String(sessionId);
-  let hash = 2166136261;
-  for (let index = 0; index < id.length; index += 1) {
-    hash = Math.imul(hash ^ id.charCodeAt(index), 16777619) >>> 0;
-  }
-  let code = '';
-  for (let index = 0; index < 4; index += 1) {
-    hash = Math.imul(hash ^ (hash >>> 16), 2246822507) >>> 0;
-    code += CODE_ALPHABET[hash & 31];
-    hash = Math.imul(hash ^ (hash >>> 13), 3266489909) >>> 0;
-  }
-  return `${id.startsWith('session-') ? 'A' : 'S'}-${code}`;
 }
 
 function attachmentMetadata(store, ids) {
@@ -519,6 +503,7 @@ function registerTools(ctx, store, attachments) {
                 kind: { type: 'string' },
                 subject: { type: 'string' },
                 publisher: { type: 'string' },
+                employeeId: { type: 'string' },
                 publisherSessionId: { type: 'string' },
                 task: { type: 'string' },
                 focus: { type: 'string' },
@@ -527,7 +512,7 @@ function registerTools(ctx, store, attachments) {
           },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: value.posts.length === 0 ? 'No posts.' : value.posts.map((post) => post.kind === 'tip' ? `${post.id}  TIP  ${post.subject || post.title}  publisher=${post.publisher || '?'}  session=${post.publisherSessionId || '?'}  task=${post.task || '?'}` : `${post.id}  ${post.title}  (${post.replies} replies)`).join(String.fromCharCode(10)) }],
+      render: (_args, value) => [{ type: 'text', text: value.posts.length === 0 ? 'No posts.' : value.posts.map((post) => post.kind === 'tip' ? `${post.id}  TIP  ${post.subject || post.title}  employee=${post.employeeId || '-'}  publisher=${post.publisher || '?'}  session=${post.publisherSessionId || '?'}  task=${post.task || '?'}` : `${post.id}  ${post.title}  (${post.replies} replies)`).join(String.fromCharCode(10)) }],
     },
     execute: async (args) => {
       const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
@@ -549,6 +534,7 @@ function registerTools(ctx, store, attachments) {
           replies: post.replies.length,
           kind: post.kind === 'tip' ? 'tip' : 'post',
           ...(post.subject ? { subject: post.subject } : {}),
+          ...(post.employeeId ? { employeeId: post.employeeId } : {}),
           ...(post.publisher ? { publisher: post.publisher } : {}),
           ...(post.publisherSessionId ? { publisherSessionId: post.publisherSessionId } : {}),
           ...(post.task ? { task: post.task } : {}),
