@@ -344,6 +344,7 @@ async function reconcileIdentities(ctx, identity) {
     }
   }
   if (!authoritative) return { removed: [], known: known.size, kept: identity.size };
+  identity.ensureAll(known);
   return identity.reconcile(known, { scope: 'session-' });
 }
 
@@ -1355,8 +1356,16 @@ export function apply(ctx) {
         }
       }, 0);
     };
+    const onAdded = (summary) => {
+      const id = String(summary?.sessionId ?? '').trim();
+      if (id !== '') { try { identity.get(id); } catch { /* best-effort */ } }
+    };
     const dispose = ctx.on?.('api-session/removed', onRemoved);
-    return () => { if (typeof dispose === 'function') dispose(); };
+    const disposeAdded = ctx.on?.('api-session/added', onAdded);
+    return () => {
+      if (typeof dispose === 'function') dispose();
+      if (typeof disposeAdded === 'function') disposeAdded();
+    };
   });
   ctx.effect(() => {
     // Reconciliation runs in the background: a failed enumeration never blocks the plug-in,
