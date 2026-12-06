@@ -18,11 +18,11 @@ test('one Session gets exactly one monotonic employee ID', async () => {
   const again = store.get('session-a');
   const b = store.get('session-b');
   const child = store.get('subagent-c');
-  assert.match(a.employeeId, /^E-\d{6}$/);
+  assert.match(a.employeeId, /^[MS]-\d{6}$/);
   assert.equal(a.employeeId, again.employeeId);
   assert.notEqual(a.employeeId, b.employeeId);
   assert.notEqual(b.employeeId, child.employeeId);
-  assert.equal(store.next, 4);
+  assert.deepEqual(store.next, { main: 3, sub: 2 });
 });
 
 test('deleting a Session removes its mapping but never reuses its number', async () => {
@@ -38,10 +38,10 @@ test('deleting a Session removes its mapping but never reuses its number', async
 
 test('sanitize lifts the counter above existing IDs after a damaged file', async () => {
   const file = await tempFile();
-  await fs.writeFile(file, JSON.stringify({ version: 1, next: 1, sessions: {
-    'session-old': { employeeId: 'E-000009', createdAt: 1 },
+  await fs.writeFile(file, JSON.stringify({ version: 2, nextMain: 1, nextSub: 1, sessions: {
+    'session-old': { employeeId: 'M-000009', createdAt: 1 },
   } }));
   const store = new IdentityStore(file);
   const next = store.get('session-new');
-  assert.equal(next.employeeId, 'E-000010');
+  assert.equal(next.employeeId, 'M-000010');
 });

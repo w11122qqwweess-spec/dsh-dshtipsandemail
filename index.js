@@ -100,7 +100,7 @@ const CODE_PREFIX_RE = /^\s*\[((?:E-\d{6,})|(?:[ASL]-[A-Z2-9]{4,6}))\]\s*/;
 
 /**
  * An employee ID belongs in the identity area, never in a title or a body. Agents often
- * title a tip with its own "[A-xxxx]" or "[E-000042]" prefix, so the prefix is dropped at
+ * title a tip with its own "[A-xxxx]" or "[M-000001]" prefix, so the prefix is dropped at
  * display time whenever it repeats one of the codes the row already owns.
  */
 function withoutCodePrefix(value, codes) {
@@ -258,9 +258,9 @@ function assertInsideWorkspace(root, target, { allowRoot = false } = {}) {
 function employeeLabel(value) {
   const id = String(value ?? '').trim();
   if (isEmployeeId(id)) return `工号 ${id}`;
-  if (id.startsWith('A-')) return `主控 ${id}`;
+  if (id.startsWith('A-') || id.startsWith('M-')) return `主控 ${id}`;
   if (id.startsWith('S-')) return `子代理 ${id}`;
-  if (id.startsWith('L-')) return `历史 ${id}`;
+  if (id.startsWith('L-') || id.startsWith('E-')) return `历史 ${id}`;
   return id || '-';
 }
 
@@ -286,7 +286,7 @@ function tipIdentity(identity, post) {
 }
 
 /**
- * Resolve tip rows at the HTTP boundary, so the browser shows `E-000042` without knowing
+ * Resolve tip rows at the HTTP boundary, so the browser shows `M-000001` without knowing
  * about the registry. The Agent audit code travels beside it as `agentCode`, and a row the
  * registry cannot resolve keeps the legacy code it was stored with.
  */
@@ -373,7 +373,7 @@ function registerTools(ctx, store, attachments, identity) {
 
   add({
     name: `${TOOL_PREFIX}_tip`,
-    description: 'Submit one concise work log to the shared Tips board after a work turn. Records the task, what changed, verification result, reusable lesson, author and server time. The employee ID (工号 E-000042) is assigned by the Session registry and the legacy A-/S- code is recorded beside it as an Agent audit code. Use it once per task, not per turn.',
+    description: 'Submit one concise work log to the shared Tips board after a work turn. Records the task, what changed, verification result, reusable lesson, author and server time. The employee ID (工号 M-000001) is assigned by the Session registry and the legacy A-/S- code is recorded beside it as an Agent audit code. Use it once per task, not per turn.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -539,7 +539,7 @@ function registerTools(ctx, store, attachments, identity) {
 
   add({
     name: `${TOOL_PREFIX}_directory`,
-    description: 'List live main agents and subagents with their mailbox addresses and Session employee IDs. Main agents use session-<uuid>; subagents use subagent-<uuid>. `employeeId` is the registry-owned 工号 (E-000042); `code` is the legacy A-/S- Agent audit code.',
+    description: 'List live main agents and subagents with their mailbox addresses and Session employee IDs. Main agents use session-<uuid>; subagents use subagent-<uuid>. `employeeId` is the registry-owned 工号 (M-000001); `code` is the legacy A-/S- Agent audit code.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -645,7 +645,7 @@ function registerTools(ctx, store, attachments, identity) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        query: { type: 'string', description: 'optional text filter over subject/title, body, task, focus, publisher, employeeId (E-000042 or a legacy A-/S-/L- code), tags and author' },
+        query: { type: 'string', description: 'optional text filter over subject/title, body, task, focus, publisher, employeeId (M-000001 or a legacy A-/S-/L- code), tags and author' },
         kind: { type: 'string', enum: ['post', 'tip'], description: 'optional entry kind; omit to search both' },
         publisher: { type: 'string', description: 'optional publisher, employee ID, Agent audit code or author substring' },
         limit: { type: 'integer', description: '1-30, default 10' },
@@ -937,7 +937,7 @@ function registerTools(ctx, store, attachments, identity) {
 
   add({
     name: `${TOOL_PREFIX}_whoami`,
-    description: 'Return the current Session employee ID (工号 E-000042, assigned once by the registry), its legacy A-/S- Agent audit code, and the mailbox address. The employee ID never changes for a Session and is never derived from the Session hash.',
+    description: 'Return the current Session employee ID (工号 M-000001, assigned once by the registry), its legacy A-/S- Agent audit code, and the mailbox address. The employee ID never changes for a Session and is never derived from the Session hash.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1356,14 +1356,14 @@ export function apply(ctx) {
       'Every Agent and subagent has a stable short codename: main agents `A-xxxx`, subagents `S-xxxx`. `dshtips_directory` lists all codes; `dshtips_whoami` returns your own.',
       'Prefix every user-visible status line, work-log subject, and handoff with `[CODE]`. When spawning a subagent, include its code in the task and require it to use that code.',
       '## Employee IDs',
-      'Every Session also owns one monotonic employee ID (工号) in the form `E-000042`, assigned by the Session registry and never reused after a Session is deleted. `dshtips_whoami` returns your `employeeId` next to your legacy `code`; subagents and their parents each have their own employee ID.',
+      'Every Session also owns one monotonic employee ID (工号) in the form `M-000001`, assigned by the Session registry and never reused after a Session is deleted. `dshtips_whoami` returns your `employeeId` next to your legacy `code`; subagents and their parents each have their own employee ID.',
       'The employee ID is display-only: never put it in a Session title, a tip subject, or a message body, and never fill it in by hand.',
       '## Work log / Tips',
       'After every work turn that changed files, ran commands, diagnosed an issue, or completed a task, proactively call `dshtips_tip` exactly once before your final answer.',
       'This is a work log, not a greeting: the tool records your 工号 automatically; `subject` is the task/theme; `publisher` is an optional human display name; `task` names the specific work; `body` states what was done, the verification result, and any blocker or next step; `focus` is the single reusable lesson. The tool records server time.',
-      'The tool records your employee ID (工号, `E-000042`) and your Agent audit code (`A-xxxx` / `S-xxxx`) automatically from the calling Session; do not fill either in manually. Maximize information density: aim for 200-400 characters, 3-5 concrete facts or bullets, no preamble, no restating the task, no generic advice. Include a path, command, version, or error only when it is reusable. Never paste full command output.',
+      'The tool records your employee ID (工号, `M-000001`) and your Agent audit code (`A-xxxx` / `S-xxxx`) automatically from the calling Session; do not fill either in manually. Maximize information density: aim for 200-400 characters, 3-5 concrete facts or bullets, no preamble, no restating the task, no generic advice. Include a path, command, version, or error only when it is reusable. Never paste full command output.',
       'Add the `worklog` tag when the entry is primarily a work log. Do not include secrets, and do not submit duplicate entries for the same task.',
-      'Skip logs only for pure conversation, greetings, or work that has not started. Other Agents can search logs with `dshtips_list` using `query`, `kind: "tip"`, `publisher`, an employee ID (工号 such as `E-000042`), an Agent audit code (`A-xxxx`), or tags before starting related work.',
+      'Skip logs only for pure conversation, greetings, or work that has not started. Other Agents can search logs with `dshtips_list` using `query`, `kind: "tip"`, `publisher`, an employee ID (工号 such as `M-000001`), an Agent audit code (`A-xxxx`), or tags before starting related work.',
     ].join('\n'),
   }));
   ctx.effect(() => registerTools(ctx, store, attachments, identity));

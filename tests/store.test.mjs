@@ -13,7 +13,7 @@ import {
   resolveTipEmployeeId,
 } from '../lib/codename.js';
 
-const CODE_RE = /^(?:A|S|L)-[A-Z2-9]{4,6}$/;
+const CODE_RE = /^(?:A|S|L|M|E)-[A-Z2-9]{4,6}$/;
 const SESSION_A = 'session-11111111-1111-1111-1111-111111111111';
 const SESSION_S = 'subagent-22222222-2222-2222-2222-222222222222';
 const BARE_ID = 'a84814ab-8b5c-4146-8a0e-867f9a353bb9';

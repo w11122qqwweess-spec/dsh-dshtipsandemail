@@ -269,9 +269,9 @@ window.__ModuleLoader__.load({
     /** One identity line per tip row: employee ID once, publisher only when it differs. */
     function employeeLabel(value) {
       const id = employeeIdText(value);
-      if (id.startsWith('A-')) return `主控 ${id}`;
+      if (id.startsWith('A-') || id.startsWith('M-')) return `主控 ${id}`;
       if (id.startsWith('S-')) return `子代理 ${id}`;
-      if (id.startsWith('L-')) return `历史 ${id}`;
+      if (id.startsWith('L-') || id.startsWith('E-')) return `历史 ${id}`;
       return id;
     }
 
@@ -946,8 +946,8 @@ window.__ModuleLoader__.load({
     }
 
     function employeeMarkText(employeeId) {
-      if (typeof employeeId !== 'string' || !/^E-\d{6}$/.test(employeeId)) return '';
-      return `E${employeeId.slice(2).replace(/^0+/, '') || '0'}`;
+      if (typeof employeeId !== 'string' || !/^[MSE]-\d{6}$/.test(employeeId)) return '';
+      return `${employeeId[0]}${employeeId.slice(2).replace(/^0+/, '') || '0'}`;
     }
 
     function SessionEmployeeMark(props) {
