@@ -65,6 +65,20 @@ test('backfills employee IDs for legacy tips from their publisher session', asyn
   assert.match(store.snapshot().posts[0].employeeId, /^A-[A-Z2-9]{4}$/);
 });
 
+test('assigns a deterministic legacy employee ID when no publisher session exists', async () => {
+  const file = await tempFile();
+  await fs.writeFile(file, JSON.stringify({
+    version: 1,
+    posts: [{
+      id: 'p-old', title: 'Old', body: 'body', tags: [], author: 'DSH', createdAt: 1,
+      kind: 'tip', subject: 'Old', publisher: 'old', task: 't', focus: 'f', replies: [],
+    }],
+    messages: [],
+  }));
+  const store = new TipsAndEmailStore(file);
+  assert.match(store.snapshot().posts[0].employeeId, /^L-[A-Z2-9]{4}$/);
+});
+
 test('rejects empty, oversized and malformed input', async () => {
   const file = await tempFile();
   const store = new TipsAndEmailStore(file);
