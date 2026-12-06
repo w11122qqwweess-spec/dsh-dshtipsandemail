@@ -447,6 +447,7 @@ test('mail can address a subagent mailbox without creating a Session', async () 
   assert.equal(prompts.length, 0);
   assert.equal(wakeups.length, 1);
   assert.match(wakeups[0].message.content[0].text, /NEW MAIL/);
+  assert.match(wakeups[0].message.content[0].text, /未经用户确认/);
 });
 
 test('an inactive subagent is resumed and woken with the default model', async () => {
@@ -495,6 +496,7 @@ test('mail_send rejects a workspace label but accepts an explicit session mailbo
   assert.equal(mail.sessionId, SESSION);
   assert.equal(created.length, 0);
   assert.match(prompts[0].content[0].text, /\[NEW MAIL\]/);
+  assert.match(prompts[0].content[0].text, /未经用户确认/);
 });
 
 test('targetSessionId reuses an existing agent instead of creating a Session', async () => {
@@ -531,6 +533,7 @@ test('a UI send uses the explicit session mailbox and never creates', async () =
   assert.equal(created.length, 0);
   assert.equal(prompts.length, 1);
   assert.match(prompts[0].content[0].text, /\[NEW MAIL\]/);
+  assert.match(prompts[0].content[0].text, /由用户确认投递/);
   assert.equal(body.value.messages[0].startedSessionId, SESSION);
 });
 

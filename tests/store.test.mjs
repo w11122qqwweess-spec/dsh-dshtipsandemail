@@ -320,3 +320,27 @@ test('recovers from a corrupt state file without losing the bad copy', async () 
   const entries = await fs.readdir(path.dirname(file));
   assert.ok(entries.some((name) => name.includes('.corrupt-')));
 });
+
+
+test('skips an oversized attachment record instead of isolating the whole state', async () => {
+  const file = await tempFile();
+  await writeState(file, [], {
+    messages: [{
+      id: 'm-1', subject: 'Mail', body: 'Body', from: 'DSH', to: 'me', createdAt: 1,
+      attachments: [{ id: 'att-00000000-0000-4000-8000-000000000000', name: 'huge', size: 30000000, type: 'application/octet-stream' }],
+    }],
+  });
+  const store = new TipsAndEmailStore(file);
+  assert.equal(store.snapshot().messages.length, 1);
+  assert.deepEqual(store.snapshot().messages[0].attachments, []);
+});
+
+test('prunes the oldest entry instead of locking a near-limit state', async () => {
+  const file = await tempFile();
+  const store = new TipsAndEmailStore(file, { maxFileBytes: 1800 });
+  store.post({ title: 'first', body: 'a'.repeat(500) });
+  store.post({ title: 'second', body: 'b'.repeat(500) });
+  const posts = store.snapshot().posts;
+  assert.ok(posts.length >= 1);
+  assert.equal(posts[0].title, 'second');
+});
