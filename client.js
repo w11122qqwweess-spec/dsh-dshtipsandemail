@@ -913,7 +913,22 @@ window.__ModuleLoader__.load({
         className: 'dte-employee-badge',
         'data-dte-employee-id': 'header',
         title: text,
-        style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap' },
+        style: {
+          display: 'inline-flex',
+          alignItems: 'center',
+          flex: 'none',
+          marginInlineStart: '8px',
+          padding: '0 6px',
+          minHeight: '18px',
+          borderRadius: '9px',
+          background: 'var(--dsw-alias-bg-layer-2)',
+          fontSize: '11px',
+          lineHeight: '18px',
+          color: 'var(--dsw-alias-label-tertiary)',
+          whiteSpace: 'nowrap',
+          position: 'relative',
+          zIndex: 1,
+        },
       }, text);
     }
 
@@ -965,7 +980,21 @@ window.__ModuleLoader__.load({
       const mark = employeeMarkText(employeeId);
       return mark === '' ? null : h('span', {
         title: `工号 ${employeeId}`,
-        style: { fontSize: '7px', fontWeight: 700, lineHeight: 1, color: 'var(--dsw-alias-label-tertiary)', letterSpacing: '-0.2px' },
+        style: {
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: '16px',
+          height: '16px',
+          flex: 'none',
+          fontSize: '7px',
+          fontWeight: 700,
+          lineHeight: 1,
+          color: 'var(--dsw-alias-label-tertiary)',
+          letterSpacing: '-0.2px',
+          position: 'relative',
+          zIndex: 1,
+        },
       }, mark);
     }
 
