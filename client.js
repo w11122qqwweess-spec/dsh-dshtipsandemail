@@ -581,7 +581,7 @@ window.__ModuleLoader__.load({
         let alive = true;
         void (async () => {
           try {
-            const response = await fetch('/api/dshtipsandemail/agents', { cache: 'no-store' });
+            const response = await fetch('/api/dshtipsandemail/identities', { cache: 'no-store' });
             const data = await response.json();
             if (alive) setEntries(Array.isArray(data?.entries) ? data.entries : []);
           } catch {
@@ -925,7 +925,7 @@ window.__ModuleLoader__.load({
     let employeeDirectoryPromise = null;
     function loadEmployeeDirectory() {
       if (employeeDirectoryPromise === null) {
-        employeeDirectoryPromise = fetch('/api/dshtipsandemail/agents', { cache: 'no-store' })
+        employeeDirectoryPromise = fetch('/api/dshtipsandemail/identities', { cache: 'no-store' })
           .then((response) => response.ok ? response.json() : { entries: [] })
           .then((data) => new Map((Array.isArray(data?.entries) ? data.entries : []).map((entry) => [entry.id, entry.employeeId || ''])))
           .catch(() => new Map());

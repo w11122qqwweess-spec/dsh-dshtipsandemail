@@ -122,6 +122,7 @@ test('registers fifteen tools and four authenticated routes', async () => {
     '/api/dshtipsandemail/action',
     '/api/dshtipsandemail/agents',
     '/api/dshtipsandemail/attachment',
+    '/api/dshtipsandemail/identities',
     '/api/dshtipsandemail/identity',
     '/api/dshtipsandemail/state',
   ]);

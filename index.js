@@ -1237,6 +1237,31 @@ function registerRoutes(ctx, store, attachments, identity) {
       },
     }),
     ctx.connection.fetch.register({
+      path: '/api/dshtipsandemail/identities',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        if (request.method !== 'GET') return failure(405, 'DSHTIPS_METHOD', 'method not allowed');
+        const controller = ctx.get?.('sessionController');
+        if (controller === undefined || typeof controller.list !== 'function') return json({ ok: true, entries: [] });
+        try {
+          const page = await controller.list({}, new AbortController().signal);
+          const items = Array.isArray(page?.items) ? page.items : [];
+          const entries = [];
+          for (const item of items) {
+            const id = String(item?.sessionId ?? '').trim();
+            if (id === '') continue;
+            let employeeId = '';
+            try { employeeId = identity.get(id).employeeId; } catch { /* best-effort */ }
+            entries.push({ id, code: agentCodename(id), ...(employeeId === '' ? {} : { employeeId }) });
+          }
+          return json({ ok: true, entries });
+        } catch {
+          return json({ ok: true, entries: [] });
+        }
+      },
+    }),
+    ctx.connection.fetch.register({
       path: '/api/dshtipsandemail/state',
       methods: ['GET'],
       requestBody: 'buffered',
