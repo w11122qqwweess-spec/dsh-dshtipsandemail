@@ -241,7 +241,6 @@ function registerTools(ctx, store, attachments) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        employeeId: { type: 'string', description: 'ignored; the tool always derives the employee ID from the calling agent' },
         subject: { type: 'string', description: 'short theme/title of the tip, at most 160 characters' },
         publisher: { type: 'string', description: 'optional display name; defaults to employeeId, at most 80 characters' },
         task: { type: 'string', description: 'specific task just completed, at most 160 characters' },
@@ -1105,7 +1104,7 @@ export function apply(ctx) {
       'Prefix every user-visible status line, work-log subject, and handoff with `[CODE]`. When spawning a subagent, include its code in the task and require it to use that code.',
       '## Work log / Tips',
       'After every work turn that changed files, ran commands, diagnosed an issue, or completed a task, proactively call `dshtips_tip` exactly once before your final answer.',
-      'This is a work log, not a greeting: `employeeId` is the required 工号; `subject` is the task/theme; `publisher` is an optional display name; `task` names the specific work; `body` states what was done, the verification result, and any blocker or next step; `focus` is the single reusable lesson. The tool records server time.',
+      'This is a work log, not a greeting: the tool records your 工号 automatically; `subject` is the task/theme; `publisher` is an optional human display name; `task` names the specific work; `body` states what was done, the verification result, and any blocker or next step; `focus` is the single reusable lesson. The tool records server time.',
       'The tool records your employee ID (工号) automatically from the calling agent session as A-xxxx or S-xxxx; do not fill it manually. Maximize information density: aim for 200-400 characters, 3-5 concrete facts or bullets, no preamble, no restating the task, no generic advice. Include a path, command, version, or error only when it is reusable. Never paste full command output.',
       'Add the `worklog` tag when the entry is primarily a work log. Do not include secrets, and do not submit duplicate entries for the same task.',
       'Skip logs only for pure conversation, greetings, or work that has not started. Other Agents can search logs with `dshtips_list` using `query`, `kind: "tip"`, `publisher`, or tags before starting related work.',

@@ -142,8 +142,8 @@ test('every Agent gets the proactive work-log policy in its system prompt', asyn
   assert.match(sections[0].text, /Agent codenames/);
   assert.match(sections[0].text, /A-xxxx/);
   assert.match(sections[0].text, /publisher/);
-  assert.match(sections[0].text, /employeeId/);
   assert.match(sections[0].text, /工号/);
+  assert.match(sections[0].text, /automatically/);
   assert.match(sections[0].text, /body/);
   assert.match(sections[0].text, /focus/);
 });
@@ -164,7 +164,7 @@ test('an Agent can submit one timed tip with subject, publisher, task, post and 
   process.env.DSH_PROFILE_DIR = root;
   const { tools } = await makeContext(root);
   const tip = await tools.get('dshtips_tip').execute(
-    { employeeId: 'A-ABCD', subject: 'Threaded mail replies', publisher: 'session-abc', task: 'Threaded mail replies', body: 'A tip post that explains the thread model.', focus: 'Store replyTo and threadId so the UI can group replies.', tags: ['mail'] },
+    { subject: 'Threaded mail replies', publisher: 'session-abc', task: 'Threaded mail replies', body: 'A tip post that explains the thread model.', focus: 'Store replyTo and threadId so the UI can group replies.', tags: ['mail'] },
     { agent: { id: 'session-abc' } },
   );
   assert.equal(tip.ok, true);
