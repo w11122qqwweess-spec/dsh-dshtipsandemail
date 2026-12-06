@@ -828,6 +828,31 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function installCodePrefixTrim(ctx) {
+      if (typeof document === 'undefined' || typeof MutationObserver === 'undefined' || typeof NodeFilter === 'undefined') return () => {};
+      const prefix = /^\[[ASL]-[A-Z2-9]{4}\]\s*/;
+      let scheduled = false;
+      const trim = () => {
+        if (scheduled) return;
+        scheduled = true;
+        const run = () => {
+          scheduled = false;
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          let node;
+          while ((node = walker.nextNode()) !== null) {
+            const value = node.nodeValue;
+            if (typeof value === 'string' && prefix.test(value)) node.nodeValue = value.replace(prefix, '');
+          }
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+        else setTimeout(run, 0);
+      };
+      const observer = new MutationObserver(trim);
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      trim();
+      return () => observer.disconnect();
+    }
+
     function installQueueSteerFix(ctx) {
       if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return () => {};
       const fix = () => {
@@ -873,6 +898,7 @@ window.__ModuleLoader__.load({
           key: 'dshtipsandemail',
         }, (props) => h(PanelSession, { ...props, ctx }))));
         ctx.effect(() => installTeamCodes());
+        ctx.effect(() => installCodePrefixTrim(ctx));
         ctx.effect(() => installQueueSteerFix(ctx));
       },
       __test__: {
