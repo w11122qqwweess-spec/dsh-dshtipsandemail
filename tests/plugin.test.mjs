@@ -344,6 +344,23 @@ test('archive only accepts a Session started by this mailbox', async () => {
   assert.deepEqual(archived, [mail.sessionId]);
 });
 
+test('attachment tools reject absolute paths and workspace escapes', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
+  process.env.DSH_PROFILE_DIR = root;
+  const { tools } = await makeContext(root);
+  const exec = { agent: { session: { header: { cwd: root } } } };
+  await fs.writeFile(path.join(root, 'inside.txt'), 'inside', 'utf8');
+  await assert.rejects(
+    tools.get('dshtips_attach').execute({ file: path.join(root, 'inside.txt') }, exec),
+    /absolute attachment paths/,
+  );
+  const attached = await tools.get('dshtips_attach').execute({ file: 'inside.txt' }, exec);
+  await assert.rejects(
+    tools.get('dshtips_download').execute({ attachmentId: attached.id, path: '../escape.txt' }, exec),
+    /inside the agent workspace/,
+  );
+});
+
 test('central attachment upload, mail metadata and download', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
   process.env.DSH_PROFILE_DIR = root;

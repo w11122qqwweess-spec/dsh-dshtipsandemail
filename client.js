@@ -821,6 +821,7 @@ window.__ModuleLoader__.load({
     }
 
     function installQueueSteerFix(ctx) {
+      if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return () => {};
       const fix = () => {
         for (const dock of document.querySelectorAll('[data-queue-dock]')) {
           for (const button of dock.querySelectorAll('button[aria-label]')) {
@@ -864,6 +865,7 @@ window.__ModuleLoader__.load({
           key: 'dshtipsandemail',
         }, (props) => h(PanelSession, { ...props, ctx }))));
         ctx.effect(() => installTeamCodes());
+        ctx.effect(() => installQueueSteerFix(ctx));
       },
       __test__: {
         employeeIdText,
