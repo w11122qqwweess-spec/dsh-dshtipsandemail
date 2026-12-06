@@ -52,6 +52,7 @@ window.__ModuleLoader__.load({
         'mail.replyPlaceholder': '写回复…',
         'mail.thread': '同一线程',
         'mail.deliver': '发送后启动收信会话',
+        'mail.attachments': '附件',
         'mail.replies': '{n} 条回复',
         'error.load': '读取失败：{message}',
         'error.action': '操作失败：{message}',
@@ -104,6 +105,7 @@ window.__ModuleLoader__.load({
         'mail.replyPlaceholder': 'Write a reply…',
         'mail.thread': 'Thread',
         'mail.deliver': 'Start a recipient Session after sending',
+        'mail.attachments': 'Attachments',
         'mail.replies': '{n} replies',
         'error.load': 'Load failed: {message}',
         'error.action': 'Action failed: {message}',
@@ -215,6 +217,48 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Arrays arrive from disk, so a legacy or damaged record must not break rendering. */
+    function safeList(value) {
+      return Array.isArray(value) ? value : [];
+    }
+
+    /** Employee IDs come as A-xxxx, S-xxxx, L-xxxx, or nothing at all; render text instead of crashing. */
+    function employeeIdText(value) {
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        return trimmed === '' ? '-' : trimmed;
+      }
+      if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+      return '-';
+    }
+
+    function textValue(value, fallback = '') {
+      return typeof value === 'string' && value !== '' ? value : fallback;
+    }
+
+    function publisherText(post) {
+      const publisher = employeeIdText(post?.publisher);
+      if (publisher !== '-') return publisher;
+      return employeeIdText(post?.author);
+    }
+
+    /** Tips carry subject/task/title; any one of them may be absent in older records. */
+    function tipMeta(post, t, formatTime) {
+      const employee = employeeIdText(post.employeeId);
+      const publisher = publisherText(post);
+      const identity = publisher === employee
+        ? `${t('forum.employeeId')}: ${employee}`
+        : `${t('forum.employeeId')}: ${employee} · ${t('forum.publisher')}: ${publisher}`;
+      return `${identity} · ${formatTime(post.createdAt)}`;
+    }
+
+    function tipHeading(post) {
+      for (const candidate of [post?.subject, post?.task, post?.title]) {
+        if (typeof candidate === 'string' && candidate.trim() !== '') return candidate;
+      }
+      return '-';
+    }
+
     function Field({ label, children }) {
       return h('label', { className: 'dte-field' }, h('span', null, label), children);
     }
@@ -286,6 +330,8 @@ window.__ModuleLoader__.load({
       const [reply, setReply] = useState('');
       const posts = data.posts || [];
       const selected = posts.find((post) => post.id === selectedId) || posts[0];
+      const selectedTags = safeList(selected?.tags);
+      const selectedReplies = safeList(selected?.replies);
       useEffect(() => {
         if (!selectedId && posts[0]) setSelectedId(posts[0].id);
       }, [posts, selectedId, setSelectedId]);
@@ -301,8 +347,8 @@ window.__ModuleLoader__.load({
             className: `dte-item${selected && selected.id === post.id ? ' selected' : ''}`,
             onClick: () => setSelectedId(post.id),
           },
-            h('span', { className: 'dte-item-title' }, post.kind === 'tip' ? h('span', { className: 'dte-tip-badge' }, t('forum.tip')) : null, post.kind === 'tip' ? (post.subject || post.task || post.title) : post.title),
-            h('span', { className: 'dte-item-meta' }, post.kind === 'tip' ? `${t('forum.employeeId')}: ${post.employeeId || '-'} · ${t('forum.publisher')}: ${post.publisher || post.author} · ${formatTime(post.createdAt)}` : `${t('forum.by', { author: post.author })} · ${t('forum.replies', { n: post.replies.length })}`),
+            h('span', { className: 'dte-item-title' }, post.kind === 'tip' ? h('span', { className: 'dte-tip-badge' }, t('forum.tip')) : null, post.kind === 'tip' ? tipHeading(post) : textValue(post.title, '-')),
+            h('span', { className: 'dte-item-meta' }, post.kind === 'tip' ? tipMeta(post, t, formatTime) : `${t('forum.by', { author: publisherText(post) })} · ${t('forum.replies', { n: safeList(post.replies).length })}`),
           )),
         ),
         h('div', { className: 'dte-detail' },
@@ -322,26 +368,26 @@ window.__ModuleLoader__.load({
           selected ? h(React.Fragment, null,
             h('div', { className: 'dte-detail-head' },
               h('div', null,
-                h('h2', { className: 'dte-detail-title' }, selected.title),
-                h('div', { className: 'dte-detail-meta' }, selected.kind === 'tip' ? `${t('forum.employeeId')}: ${selected.employeeId || '-'} · ${t('forum.publisher')}: ${selected.publisher || selected.author} · ${formatTime(selected.createdAt)}` : `${t('forum.by', { author: selected.author })} · ${formatTime(selected.createdAt)}`),
-                selected.tags.length > 0 ? h('div', { className: 'dte-tags' }, selected.tags.map((tag) => h('span', { className: 'dte-tag', key: tag }, `#${tag}`))) : null,
+                h('h2', { className: 'dte-detail-title' }, selected.kind === 'tip' ? tipHeading(selected) : textValue(selected.title, '-')),
+                h('div', { className: 'dte-detail-meta' }, selected.kind === 'tip' ? tipMeta(selected, t, formatTime) : `${t('forum.by', { author: publisherText(selected) })} · ${formatTime(selected.createdAt)}`),
+                selectedTags.length > 0 ? h('div', { className: 'dte-tags' }, selectedTags.map((tag) => h('span', { className: 'dte-tag', key: tag }, `#${textValue(tag)}`))) : null,
               ),
             ),
             selected.kind === 'tip' ? h(React.Fragment, null,
               h('div', { className: 'dte-tip-label' }, t('forum.employeeId')),
-              h('div', { className: 'dte-tip-value' }, selected.employeeId || '-'),
+              h('div', { className: 'dte-tip-value' }, employeeIdText(selected.employeeId)),
               h('div', { className: 'dte-tip-label' }, t('forum.publisher')),
-              h('div', { className: 'dte-tip-value' }, selected.publisher || selected.author),
+              h('div', { className: 'dte-tip-value' }, publisherText(selected)),
               h('div', { className: 'dte-tip-label' }, t('forum.task')),
-              h('div', { className: 'dte-tip-value' }, selected.task || selected.title),
+              h('div', { className: 'dte-tip-value' }, textValue(selected.task, tipHeading(selected))),
               h('div', { className: 'dte-tip-label' }, t('forum.focus')),
-              h('div', { className: 'dte-tip-value' }, selected.focus || selected.body),
+              h('div', { className: 'dte-tip-value' }, textValue(selected.focus, textValue(selected.body, '-'))),
               h('div', { className: 'dte-tip-label' }, t('forum.post')),
-              h('div', { className: 'dte-tip-value' }, selected.body),
-            ) : h('div', { className: 'dte-body' }, selected.body),
+              h('div', { className: 'dte-tip-value' }, textValue(selected.body, '-')),
+            ) : h('div', { className: 'dte-body' }, textValue(selected.body)),
             h('div', { className: 'dte-replies' },
-              h('div', { className: 'dte-item-meta' }, t('forum.replies', { n: selected.replies.length })),
-              selected.replies.map((entry) => h('div', { className: 'dte-reply', key: entry.id },
+              h('div', { className: 'dte-item-meta' }, t('forum.replies', { n: selectedReplies.length })),
+              selectedReplies.map((entry) => h('div', { className: 'dte-reply', key: entry.id },
                 h('div', { className: 'dte-item-meta' }, `${entry.author} · ${formatTime(entry.createdAt)}`),
                 h('div', { className: 'dte-reply-body' }, entry.body),
               )),
@@ -616,57 +662,124 @@ window.__ModuleLoader__.load({
       );
     }
 
-    const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    function agentCode(sessionId) {
-      const id = String(sessionId);
-      let hash = 2166136261;
-      for (let index = 0; index < id.length; index += 1) {
-        hash = Math.imul(hash ^ id.charCodeAt(index), 16777619) >>> 0;
+    // The session row shows its codename exactly once: as the "[A-xxxx]" title prefix written by
+    // dshtips_tag_sessions. This client adds no leading badge and no hover decoration, so the code
+    // can never appear twice in one row.
+    const TEAM_LEGEND_CLASS = 'dte-team-codes';
+    const TEAM_LEGEND_STYLE = 'margin:10px 4px 0;padding-top:9px;border-top:1px solid var(--dsw-alias-border-l2);font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary);word-break:break-all';
+
+    /** One legend line, duplicate codes collapsed, empty input ignored. */
+    function legendText(entries) {
+      const codes = [];
+      for (const entry of safeList(entries)) {
+        const code = entry && typeof entry.code === 'string' ? entry.code.trim() : '';
+        if (code !== '' && !codes.includes(code)) codes.push(code);
       }
-      let code = '';
-      for (let index = 0; index < 4; index += 1) {
-        hash = Math.imul(hash ^ (hash >>> 16), 2246822507) >>> 0;
-        code += CODE_ALPHABET[hash & 31];
-        hash = Math.imul(hash ^ (hash >>> 13), 3266489909) >>> 0;
-      }
-      return `${id.startsWith('session-') ? 'A' : 'S'}-${code}`;
+      return codes.length === 0 ? '' : `代号 ${codes.join(' · ')}`;
     }
 
-    function CodeHover(props) {
-      return h('div', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' } }, `代号 ${agentCode(props.sessionId)}`);
+    function isLegendNode(node) {
+      if (!node || node.nodeType !== 1 || typeof node.className !== 'string') return false;
+      return node.className.split(/\s+/).includes(TEAM_LEGEND_CLASS);
     }
 
-    function installTeamCodes(ctx) {
-      let scheduled;
-      const annotate = () => {
-        if (scheduled !== undefined) clearTimeout(scheduled);
-        scheduled = setTimeout(async () => {
-          const panel = document.querySelector('[data-team-panel]');
-          if (panel === null) return;
-          try {
-            const response = await fetch('/api/dshtipsandemail/agents');
-            const data = await response.json();
-            const entries = Array.isArray(data.entries) ? data.entries : [];
-            if (entries.length === 0) return;
-            let legend = panel.querySelector('.dte-team-codes');
-            if (legend === null) {
-              legend = document.createElement('div');
-              legend.className = 'dte-team-codes';
-              legend.style.cssText = 'margin:10px 4px 0;padding-top:9px;border-top:1px solid var(--dsw-alias-border-l2);font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary);word-break:break-all';
-              panel.appendChild(legend);
-            }
-            legend.textContent = `代号 ${entries.map((entry) => entry.code).join(' · ')}`;
-          } catch {
-            // UI decoration only; leave the stock panel untouched on failure.
+    function insideLegend(node) {
+      let current = node;
+      while (current && current.nodeType === 1) {
+        if (isLegendNode(current)) return true;
+        current = current.parentNode;
+      }
+      return false;
+    }
+
+    /** Mutations we cause ourselves must not re-enter the annotator. */
+    function isOwnMutation(record) {
+      if (!record) return false;
+      if (insideLegend(record.target)) return true;
+      const added = Array.from(record.addedNodes ?? []);
+      const removed = Array.from(record.removedNodes ?? []);
+      return removed.length === 0 && added.length > 0 && added.every(isLegendNode);
+    }
+
+    /** Keep exactly one legend per team panel: drop copies, create on demand, write only on change. */
+    function syncTeamLegends(doc, text) {
+      if (!doc || typeof doc.querySelectorAll !== 'function' || typeof text !== 'string' || text === '') return;
+      for (const panel of Array.from(doc.querySelectorAll('[data-team-panel]'))) {
+        if (!panel || typeof panel.querySelectorAll !== 'function' || typeof panel.appendChild !== 'function') continue;
+        const legends = Array.from(panel.querySelectorAll(`.${TEAM_LEGEND_CLASS}`));
+        for (const duplicate of legends.slice(1)) duplicate.remove();
+        let legend = legends[0] ?? null;
+        if (legend === null) {
+          legend = doc.createElement('div');
+          legend.className = TEAM_LEGEND_CLASS;
+          legend.style.cssText = TEAM_LEGEND_STYLE;
+          panel.appendChild(legend);
+        }
+        if (legend.textContent !== text) legend.textContent = text;
+      }
+    }
+
+    function installTeamCodes(options = {}) {
+      const doc = options.document ?? (typeof document === 'undefined' ? null : document);
+      const Observer = options.createObserver ?? (typeof MutationObserver === 'undefined' ? null : MutationObserver);
+      const schedule = options.schedule ?? ((run) => setTimeout(run, 60));
+      const unschedule = options.unschedule ?? ((handle) => clearTimeout(handle));
+      const fetchEntries = options.fetchEntries ?? (async () => {
+        const response = await fetch('/api/dshtipsandemail/agents');
+        const data = await response.json();
+        return Array.isArray(data?.entries) ? data.entries : [];
+      });
+      if (doc === null) return () => {};
+
+      let scheduled = null;
+      let running = false;
+      let pending = false;
+      let disposed = false;
+
+      const render = async () => {
+        if (disposed) return;
+        if (running) {
+          pending = true;
+          return;
+        }
+        running = true;
+        try {
+          if (typeof doc.querySelectorAll !== 'function' || doc.querySelectorAll('[data-team-panel]').length === 0) return;
+          const text = legendText(await fetchEntries());
+          if (!disposed) syncTeamLegends(doc, text);
+        } catch {
+          // UI decoration only; leave the stock panel untouched on failure.
+        } finally {
+          running = false;
+          if (pending && !disposed) {
+            pending = false;
+            annotate();
           }
-        }, 60);
+        }
       };
-      const observer = new MutationObserver(annotate);
-      observer.observe(document.body, { childList: true, subtree: true });
+
+      const annotate = () => {
+        if (disposed) return;
+        if (scheduled !== null) unschedule(scheduled);
+        scheduled = schedule(() => {
+          scheduled = null;
+          void render();
+        });
+      };
+
+      const observer = Observer === null ? null : new Observer((records) => {
+        if (Array.isArray(records) && records.every(isOwnMutation)) return;
+        annotate();
+      });
+      if (observer !== null && typeof observer.observe === 'function') {
+        observer.observe(doc.body ?? doc.documentElement, { childList: true, subtree: true });
+      }
       annotate();
       return () => {
-        if (scheduled !== undefined) clearTimeout(scheduled);
-        observer.disconnect();
+        disposed = true;
+        if (scheduled !== null) unschedule(scheduled);
+        scheduled = null;
+        if (observer !== null && typeof observer.disconnect === 'function') observer.disconnect();
       };
     }
 
@@ -693,12 +806,19 @@ window.__ModuleLoader__.load({
           name: 'main',
           key: 'dshtipsandemail',
         }, (props) => h(PanelSession, { ...props, ctx }))));
-        ctx.effect(() => ctx.slots.inject('sidebar.session.row.hover', () => ctx.slots.register({
-          name: 'sidebar.session.row.hover',
-          id: 'dshtips-codename',
-          order: 5,
-        }, CodeHover)));
-        ctx.effect(() => installTeamCodes(ctx));
+        ctx.effect(() => installTeamCodes());
+      },
+      __test__: {
+        employeeIdText,
+        publisherText,
+        tipHeading,
+        textValue,
+        safeList,
+        legendText,
+        syncTeamLegends,
+        installTeamCodes,
+        Forum,
+        Mail,
       },
     };
   },

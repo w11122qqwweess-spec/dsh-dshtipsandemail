@@ -1,17 +1,209 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import vm from 'node:vm';
 
-test('client declares the panel slots and session-row codenames', async () => {
-  const source = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
-  assert.match(source, /id:\s*'dsh-dshtipsandemail'/);
-  assert.match(source, /name:\s*'sidebar\.panellist'/);
-  assert.match(source, /id:\s*'dshtipsandemail'/);
-  assert.match(source, /name:\s*'main'/);
-  assert.match(source, /key:\s*'dshtipsandemail'/);
-  assert.match(source, /sidebar\.session\.row\.hover/);
-  assert.match(source, /installTeamCodes/);
-  assert.doesNotMatch(source, /dangerouslySetInnerHTML|new Function|eval\(/);
+const CLIENT_SOURCE = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
+
+/** Minimal React surface: enough to call a component as a function and walk its tree. */
+function reactStub() {
+  return {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children: children.flat() };
+    },
+    useState(initial) {
+      return [typeof initial === 'function' ? initial() : initial, () => {}];
+    },
+    useEffect() {},
+    useMemo(factory) {
+      return factory();
+    },
+    useCallback(fn) {
+      return fn;
+    },
+    useRef(value) {
+      return { current: value };
+    },
+  };
+}
+
+function requireStub(name) {
+  if (name === 'react') return reactStub();
+  throw new Error(`unexpected require: ${name}`);
+}
+
+function loadClientModule() {
+  let captured = null;
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    fetch: async () => ({ ok: true, json: async () => ({ ok: true, entries: [] }) }),
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    window: { __ModuleLoader__: { load(module) { captured = module; } } },
+  };
+  vm.runInNewContext(CLIENT_SOURCE, sandbox, { filename: 'client.js' });
+  assert.ok(captured, 'client registers its module');
+  return captured.factory(requireStub);
+}
+
+const client = loadClientModule();
+const internals = client.__test__;
+
+function textOf(node) {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (typeof node === 'object') return (node.children ?? []).map(textOf).join('');
+  return '';
+}
+
+const keyT = (key, params = {}) => (Object.keys(params).length === 0 ? key : `${key}${JSON.stringify(params)}`);
+
+function tip(overrides = {}) {
+  return {
+    id: 'p-tip',
+    kind: 'tip',
+    title: '主题',
+    subject: '主题',
+    body: '正文',
+    tags: [],
+    replies: [],
+    createdAt: 1,
+    author: 'session-4bc87e6a-1abd-4e6b-91f0-317b251d5d7f',
+    publisher: 'session-4bc87e6a-1abd-4e6b-91f0-317b251d5d7f',
+    employeeId: 'A-AAAA',
+    ...overrides,
+  };
+}
+
+function renderForum(posts, selectedId) {
+  return internals.Forum({
+    t: keyT,
+    data: { posts, messages: [] },
+    selectedId,
+    setSelectedId() {},
+    busy: false,
+    onAction: async () => ({}),
+    onError() {},
+  });
+}
+
+const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Tiny DOM: just enough for the team-panel legend decorator. */
+function matchesSelector(element, selector) {
+  if (selector.startsWith('[')) return Object.hasOwn(element.attributes, selector.slice(1, -1));
+  if (selector.startsWith('.')) return String(element.className).split(/\s+/).includes(selector.slice(1));
+  return element.tagName === selector.toUpperCase();
+}
+
+class FakeElement {
+  constructor(document, tagName = 'div') {
+    this.ownerDocument = document;
+    this.tagName = tagName.toUpperCase();
+    this.nodeType = 1;
+    this.className = '';
+    this.attributes = {};
+    this.children = [];
+    this.parentNode = null;
+    this.style = {};
+    this._text = '';
+  }
+
+  get textContent() {
+    return this._text;
+  }
+
+  set textContent(value) {
+    this._text = String(value);
+  }
+
+  appendChild(child) {
+    if (child.parentNode) child.remove();
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+
+  remove() {
+    const parent = this.parentNode;
+    if (!parent) return;
+    const index = parent.children.indexOf(this);
+    if (index >= 0) parent.children.splice(index, 1);
+    this.parentNode = null;
+  }
+
+  querySelectorAll(selector) {
+    const found = [];
+    const walk = (node) => {
+      for (const child of node.children) {
+        if (matchesSelector(child, selector)) found.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return found;
+  }
+}
+
+class FakeDocument {
+  constructor() {
+    this.body = new FakeElement(this, 'body');
+    this.documentElement = this.body;
+  }
+
+  createElement(tagName) {
+    return new FakeElement(this, tagName);
+  }
+
+  querySelectorAll(selector) {
+    return this.body.querySelectorAll(selector);
+  }
+}
+
+class FakeObserver {
+  static instances = [];
+
+  constructor(callback) {
+    this.callback = callback;
+    this.disconnected = false;
+    FakeObserver.instances.push(this);
+  }
+
+  observe() {}
+
+  disconnect() {
+    this.disconnected = true;
+  }
+
+  emit(records) {
+    this.callback(records);
+  }
+}
+
+function addTeamPanel(document) {
+  const panel = document.createElement('div');
+  panel.attributes['data-team-panel'] = '';
+  document.body.appendChild(panel);
+  return panel;
+}
+
+test('client declares the panel slots and no duplicate session-row codename', async () => {
+  assert.match(CLIENT_SOURCE, /id:\s*'dsh-dshtipsandemail'/);
+  assert.match(CLIENT_SOURCE, /name:\s*'sidebar\.panellist'/);
+  assert.match(CLIENT_SOURCE, /id:\s*'dshtipsandemail'/);
+  assert.match(CLIENT_SOURCE, /name:\s*'main'/);
+  assert.match(CLIENT_SOURCE, /key:\s*'dshtipsandemail'/);
+  assert.match(CLIENT_SOURCE, /installTeamCodes/);
+  // The codename lives once per session row, in the "[A-xxxx]" title prefix; no badge slot.
+  assert.doesNotMatch(CLIENT_SOURCE, /sidebar\.session\.row\.(?:leading|hover)/);
+  assert.doesNotMatch(CLIENT_SOURCE, /dangerouslySetInnerHTML|new Function|eval\(/);
+  assert.equal(CLIENT_SOURCE.match(/'mail\.attachments':/g)?.length, 2, 'both dictionaries carry the attachments label');
 });
 
 test('manifest declares a web bundle and compatibility', async () => {
@@ -22,4 +214,156 @@ test('manifest declares a web bundle and compatibility', async () => {
   assert.equal(manifest.dsh.compatibility.dshReleases['0.2.1-rc.3'], 'compatible');
   assert.ok(manifest.files.includes('client.js'));
   assert.ok(manifest.files.includes('README.md'));
+});
+
+test('employee IDs render for A, S, L and null without throwing', () => {
+  assert.equal(internals.employeeIdText('A-KZ3K'), 'A-KZ3K');
+  assert.equal(internals.employeeIdText('S-9XYZ'), 'S-9XYZ');
+  assert.equal(internals.employeeIdText('L-ABCD'), 'L-ABCD');
+  assert.equal(internals.employeeIdText(null), '-');
+  assert.equal(internals.employeeIdText(undefined), '-');
+  assert.equal(internals.employeeIdText('   '), '-');
+  assert.equal(internals.employeeIdText(42), '42');
+  assert.equal(internals.employeeIdText({ id: 'A-AAAA' }), '-');
+
+  for (const [employeeId, expected] of [['A-KZ3K', 'A-KZ3K'], ['S-9XYZ', 'S-9XYZ'], ['L-ABCD', 'L-ABCD'], [null, '-']]) {
+    const post = tip({ employeeId });
+    const text = textOf(renderForum([post], post.id));
+    assert.match(text, /forum\.employeeId/, `list meta carries the employee ID label for ${String(employeeId)}`);
+    assert.ok(text.includes(expected), `visible text carries ${expected} for ${String(employeeId)}`);
+  }
+});
+
+test('legacy tips without tags, replies or employeeId still render', () => {
+  const legacy = { id: 'p-legacy', kind: 'tip', title: '旧 TIP', body: '旧正文', createdAt: 2 };
+  const text = textOf(renderForum([legacy], legacy.id));
+  assert.ok(text.includes('旧 TIP'));
+  assert.ok(text.includes('旧正文'));
+  assert.equal(internals.tipHeading(legacy), '旧 TIP');
+  assert.equal(internals.safeList(undefined).length, 0);
+
+  const plain = { id: 'p-post', kind: 'post', title: '普通贴', body: '正文', createdAt: 3 };
+  assert.doesNotThrow(() => renderForum([plain], plain.id));
+});
+
+test('legendText drops blank and duplicate codes', () => {
+  assert.equal(internals.legendText([]), '');
+  assert.equal(internals.legendText(null), '');
+  assert.equal(
+    internals.legendText([{ code: 'A-AAAA' }, { code: 'A-AAAA' }, { code: 'S-BBBB' }, { code: '  ' }, null, { code: 7 }]),
+    '代号 A-AAAA · S-BBBB',
+  );
+});
+
+test('syncTeamLegends keeps one legend per panel and re-creates it after a re-render', () => {
+  const document = new FakeDocument();
+  const panel = addTeamPanel(document);
+  const first = document.createElement('div');
+  first.className = 'dte-team-codes';
+  first.textContent = '代号 OLD';
+  panel.appendChild(first);
+  const duplicate = document.createElement('div');
+  duplicate.className = 'dte-team-codes';
+  duplicate.textContent = '代号 OLD';
+  panel.appendChild(duplicate);
+
+  internals.syncTeamLegends(document, '代号 A-AAAA · S-BBBB');
+  let legends = panel.querySelectorAll('.dte-team-codes');
+  assert.equal(legends.length, 1, 'duplicate legends are removed');
+  assert.equal(legends[0].textContent, '代号 A-AAAA · S-BBBB');
+
+  internals.syncTeamLegends(document, '');
+  assert.equal(panel.querySelectorAll('.dte-team-codes').length, 1, 'empty text leaves the panel alone');
+
+  while (document.body.children.length > 0) document.body.children[0].remove();
+  const reopened = addTeamPanel(document);
+  internals.syncTeamLegends(document, '代号 A-AAAA');
+  legends = reopened.querySelectorAll('.dte-team-codes');
+  assert.equal(legends.length, 1, 'a re-opened panel gets exactly one legend');
+  assert.equal(document.body.querySelectorAll('.dte-team-codes').length, 1);
+});
+
+test('installTeamCodes debounces, ignores its own writes and stops on dispose', async () => {
+  const document = new FakeDocument();
+  const panel = addTeamPanel(document);
+  let fetches = 0;
+  const dispose = internals.installTeamCodes({
+    document,
+    createObserver: FakeObserver,
+    fetchEntries: async () => {
+      fetches += 1;
+      return [{ code: 'A-AAAA' }, { code: 'A-AAAA' }, { code: 'S-BBBB' }];
+    },
+    schedule: (run) => setTimeout(run, 0),
+    unschedule: (handle) => clearTimeout(handle),
+  });
+  const observer = FakeObserver.instances.at(-1);
+  assert.ok(observer, 'observer installed');
+
+  for (let index = 0; index < 5; index += 1) {
+    observer.emit([{ target: panel, addedNodes: [document.createElement('span')], removedNodes: [] }]);
+  }
+  await wait();
+  assert.equal(fetches, 1, 'rapid mutations collapse into one fetch');
+  const legends = panel.querySelectorAll('.dte-team-codes');
+  assert.equal(legends.length, 1);
+  assert.equal(legends[0].textContent, '代号 A-AAAA · S-BBBB');
+
+  observer.emit([{ target: legends[0], addedNodes: [], removedNodes: [] }]);
+  await wait();
+  assert.equal(fetches, 1, 'the legend write does not re-trigger the annotator');
+
+  while (document.body.children.length > 0) document.body.children[0].remove();
+  const reopened = addTeamPanel(document);
+  observer.emit([{ target: document.body, addedNodes: [reopened], removedNodes: [] }]);
+  await wait();
+  assert.equal(fetches, 2, 'a re-opened panel triggers one refresh');
+  const reopenedLegends = reopened.querySelectorAll('.dte-team-codes');
+  assert.equal(reopenedLegends.length, 1);
+
+  observer.emit([{ target: reopenedLegends[0], addedNodes: [], removedNodes: [] }]);
+  await wait();
+  assert.equal(fetches, 2, 'still one legend fetch per panel change');
+
+  // A React re-render drops the legend; the decorator must add exactly one back.
+  reopenedLegends[0].remove();
+  observer.emit([{ target: reopened, addedNodes: [], removedNodes: [reopenedLegends[0]] }]);
+  await wait();
+  assert.equal(fetches, 3);
+  assert.equal(reopened.querySelectorAll('.dte-team-codes').length, 1, 'removed legend comes back once');
+
+  dispose();
+  assert.equal(observer.disconnected, true);
+  observer.emit([{ target: reopened, addedNodes: [document.createElement('span')], removedNodes: [] }]);
+  await wait();
+  assert.equal(fetches, 3, 'a disposed install stops fetching');
+});
+
+test('apply registers only the panel entry and the main panel', () => {
+  const registered = [];
+  const effects = [];
+  const ctx = {
+    locale: { bind: () => (key) => key, register: () => () => {} },
+    slots: {
+      inject(_name, run) {
+        return run();
+      },
+      register(meta, component) {
+        registered.push({ ...meta, component });
+        return meta;
+      },
+    },
+    effect(factory) {
+      const disposer = factory();
+      if (typeof disposer === 'function') effects.push(disposer);
+      return disposer;
+    },
+    get: () => undefined,
+  };
+
+  assert.deepEqual(Array.from(client.inject), ['slots', 'locale']);
+  client.apply(ctx);
+  assert.deepEqual(registered.map((entry) => entry.name), ['sidebar.panellist', 'main']);
+  assert.equal(typeof registered[1].component, 'function');
+  for (const dispose of effects) assert.doesNotThrow(() => dispose());
 });

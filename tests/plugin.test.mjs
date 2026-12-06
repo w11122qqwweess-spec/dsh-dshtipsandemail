@@ -159,6 +159,81 @@ test('a tip derives its employee ID from the calling agent codename', async () =
   assert.match(tip.employeeId, /^A-[A-Z2-9]{4}$/);
 });
 
+test('a tip takes no employee ID input and demands a calling agent', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
+  process.env.DSH_PROFILE_DIR = root;
+  const { tools } = await makeContext(root);
+  const tip = tools.get('dshtips_tip');
+  assert.deepEqual(Object.keys(tip.parameters.properties).sort(), ['body', 'focus', 'publisher', 'subject', 'tags', 'task']);
+  assert.equal(tip.parameters.properties.employeeId, undefined, 'employeeId must not be an input');
+  const args = { subject: 'No agent', task: 'No agent', body: 'No agent body', focus: 'No agent focus' };
+  await assert.rejects(() => tip.execute(args), /calling agent/);
+  await assert.rejects(() => tip.execute(args, {}), /calling agent/);
+  await assert.rejects(() => tip.execute(args, { agent: {} }), /calling agent/);
+  const recorded = await tip.execute(args, { agent: { id: 'subagent-44444444-4444-4444-4444-444444444444' } });
+  assert.match(recorded.employeeId, /^S-[A-Z2-9]{4}$/);
+  assert.equal(recorded.publisher, recorded.employeeId, 'publisher defaults to the derived employee ID');
+});
+
+test('dshtips_list exposes the employee ID and searches by it', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
+  process.env.DSH_PROFILE_DIR = root;
+  const { tools } = await makeContext(root);
+  const list = tools.get('dshtips_list');
+  assert.equal(list.output.schema.properties.posts.items.properties.employeeId.type, 'string');
+  const parentTip = await tools.get('dshtips_tip').execute(
+    { subject: 'Parent log', publisher: 'lead', task: 'Parent log', body: 'Parent work', focus: 'Parent lesson' },
+    { agent: { id: 'session-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' } },
+  );
+  const childTip = await tools.get('dshtips_tip').execute(
+    { subject: 'Child log', publisher: 'tips-api', task: 'Child log', body: 'Child work', focus: 'Child lesson' },
+    { agent: { id: 'subagent-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' } },
+  );
+  assert.match(parentTip.employeeId, /^A-[A-Z2-9]{4}$/);
+  assert.match(childTip.employeeId, /^S-[A-Z2-9]{4}$/);
+  assert.equal(parentTip.publisher, 'lead', 'the display name must not hide the employee ID search');
+
+  const byId = await list.execute({ query: parentTip.employeeId });
+  assert.equal(byId.posts.filter((post) => post.id === parentTip.id).length, 1);
+  assert.ok(byId.posts.every((post) => post.employeeId === parentTip.employeeId));
+  assert.equal(byId.posts[0].employeeId, parentTip.employeeId);
+
+  const lower = await list.execute({ query: parentTip.employeeId.toLowerCase() });
+  assert.ok(lower.posts.some((post) => post.id === parentTip.id));
+
+  const byPublisher = await list.execute({ publisher: childTip.employeeId });
+  assert.equal(byPublisher.posts.filter((post) => post.id === childTip.id).length, 1);
+  assert.ok(byPublisher.posts.every((post) => post.employeeId === childTip.employeeId));
+
+  const byName = await list.execute({ publisher: 'tips-api' });
+  assert.equal(byName.posts.filter((post) => post.id === childTip.id).length, 1);
+
+  const all = await list.execute({ kind: 'tip' });
+  assert.equal(all.posts.length, 2);
+  assert.ok(all.posts.every((post) => /^[AS]-[A-Z2-9]{4}$/.test(post.employeeId)));
+});
+
+test('list and tip renders show the employee ID and fall back to a dash', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
+  process.env.DSH_PROFILE_DIR = root;
+  const { tools } = await makeContext(root);
+  const text = (definition, value) => definition.output.render({}, value).map((part) => part.text).join('\n');
+
+  const listText = text(tools.get('dshtips_list'), {
+    posts: [
+      { id: 't1', kind: 'tip', subject: 'With code', title: 'With code', employeeId: 'A-QK7P', publisher: 'p', publisherSessionId: 's', task: 'k', replies: 0 },
+      { id: 't2', kind: 'tip', subject: 'No code', title: 'No code', replies: 0 },
+    ],
+  });
+  assert.match(listText, /employee=A-QK7P/);
+  assert.match(listText, /No code[\s\S]*employee=-/);
+
+  const tipText = text(tools.get('dshtips_tip'), { subject: 'S', employeeId: 'S-9WXY', publisher: 'p', task: 'k', focus: 'f', createdAt: 0 });
+  assert.match(tipText, /\[S-9WXY\]/);
+  const legacyText = text(tools.get('dshtips_tip'), { subject: 'S', publisher: 'p', task: 'k', focus: 'f', createdAt: 0 });
+  assert.match(legacyText, /\[-\]/);
+});
+
 test('an Agent can submit one timed tip with subject, publisher, task, post and focus', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dte-plugin-'));
   process.env.DSH_PROFILE_DIR = root;
@@ -286,6 +361,9 @@ test('whoami returns the stable A-/S- codename for the calling agent', async () 
   assert.match(main.code, /^A-[A-Z2-9]{4}$/);
   assert.match(child.code, /^S-[A-Z2-9]{4}$/);
   assert.equal(main.address, 'session-11111111-1111-1111-1111-111111111111');
+  assert.equal(main.employeeId, main.code);
+  assert.equal(child.employeeId, child.code);
+  assert.ok(tools.get('dshtips_whoami').output.schema.required.includes('employeeId'));
 });
 
 test('mail can address a subagent mailbox without creating a Session', async () => {

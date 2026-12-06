@@ -256,7 +256,7 @@ function registerTools(ctx, store, attachments) {
           createdAt: { type: 'integer', required: true },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: `Tip recorded at ${new Date(value.createdAt).toISOString()}: ${value.subject} — ${value.publisher} — ${value.task} — ${value.focus}` }],
+      render: (_args, value) => [{ type: 'text', text: `[${value.employeeId || '-'}] Tip recorded at ${new Date(value.createdAt).toISOString()}: ${value.subject} — ${value.publisher} — ${value.task} — ${value.focus}` }],
     },
     execute: async (args, exec) => {
       if (exec?.agent?.id === undefined) throw new Error('dshtips_tip requires a calling agent');
@@ -469,14 +469,14 @@ function registerTools(ctx, store, attachments) {
 
   add({
     name: `${TOOL_PREFIX}_list`,
-    description: 'Search DSH board posts and tips by text, kind and publisher. Query spans subject/title, post body, task, focus, publisher, tags and author. Use kind="tip" to find reusable tips from other Agents before starting work.',
+    description: 'Search DSH board posts and tips by text, kind, publisher and employee ID. Query spans subject/title, post body, task, focus, publisher, employeeId, tags and author. Use kind="tip" to find reusable tips from other Agents before starting work.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        query: { type: 'string', description: 'optional text filter over subject/title, body, task, focus, publisher, tags and author' },
+        query: { type: 'string', description: 'optional text filter over subject/title, body, task, focus, publisher, employeeId (A-/S-/L- code), tags and author' },
         kind: { type: 'string', enum: ['post', 'tip'], description: 'optional entry kind; omit to search both' },
-        publisher: { type: 'string', description: 'optional publisher or author substring' },
+        publisher: { type: 'string', description: 'optional publisher, employee ID or author substring' },
         limit: { type: 'integer', description: '1-30, default 10' },
       },
     },
@@ -521,8 +521,8 @@ function registerTools(ctx, store, attachments) {
       const limit = Number.isInteger(args.limit) ? Math.min(30, Math.max(1, args.limit)) : 10;
       const posts = store.snapshot().posts
         .filter((post) => kind === '' || (post.kind === 'tip' ? 'tip' : 'post') === kind)
-        .filter((post) => publisher === '' || `${post.publisher || ''}\n${post.author}`.toLowerCase().includes(publisher))
-        .filter((post) => query === '' || `${post.subject || ''}\n${post.title}\n${post.body}\n${post.task || ''}\n${post.focus || ''}\n${post.publisher || ''}\n${post.author}\n${post.tags.join(' ')}`.toLowerCase().includes(query))
+        .filter((post) => publisher === '' || `${post.publisher || ''}\n${post.employeeId || ''}\n${post.author}`.toLowerCase().includes(publisher))
+        .filter((post) => query === '' || `${post.subject || ''}\n${post.title}\n${post.body}\n${post.task || ''}\n${post.focus || ''}\n${post.publisher || ''}\n${post.employeeId || ''}\n${post.author}\n${post.tags.join(' ')}`.toLowerCase().includes(query))
         .slice(0, limit)
         .map((post) => ({
           id: post.id,
@@ -734,7 +734,7 @@ function registerTools(ctx, store, attachments) {
 
   add({
     name: `${TOOL_PREFIX}_whoami`,
-    description: 'Return the current agent stable short codename and mailbox address. Main agents use A-xxxx; subagents use S-xxxx.',
+    description: 'Return the current agent employee ID (stable short codename) and mailbox address. employeeId and code carry the same value; main agents use A-xxxx, subagents use S-xxxx.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -749,14 +749,16 @@ function registerTools(ctx, store, attachments) {
           sessionId: { type: 'string', required: true },
           address: { type: 'string', required: true },
           code: { type: 'string', required: true },
+          employeeId: { type: 'string', required: true },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: `[${value.code}] ${value.address}` }],
+      render: (_args, value) => [{ type: 'text', text: `[${value.employeeId || value.code}] ${value.address}` }],
     },
     execute: async (_args, exec) => {
       const sessionId = exec?.agent?.id;
       if (sessionId === undefined) throw new Error('whoami requires a calling agent');
-      return { ok: true, sessionId: String(sessionId), address: mailboxAddress(String(sessionId)), code: agentCodename(String(sessionId)) };
+      const employeeId = agentCodename(String(sessionId));
+      return { ok: true, sessionId: String(sessionId), address: mailboxAddress(String(sessionId)), code: employeeId, employeeId };
     },
     isConcurrencySafe: () => true,
     timeoutMs: 5000,
@@ -1093,7 +1095,7 @@ export function apply(ctx) {
       'This is a work log, not a greeting: the tool records your 工号 automatically; `subject` is the task/theme; `publisher` is an optional human display name; `task` names the specific work; `body` states what was done, the verification result, and any blocker or next step; `focus` is the single reusable lesson. The tool records server time.',
       'The tool records your employee ID (工号) automatically from the calling agent session as A-xxxx or S-xxxx; do not fill it manually. Maximize information density: aim for 200-400 characters, 3-5 concrete facts or bullets, no preamble, no restating the task, no generic advice. Include a path, command, version, or error only when it is reusable. Never paste full command output.',
       'Add the `worklog` tag when the entry is primarily a work log. Do not include secrets, and do not submit duplicate entries for the same task.',
-      'Skip logs only for pure conversation, greetings, or work that has not started. Other Agents can search logs with `dshtips_list` using `query`, `kind: "tip"`, `publisher`, or tags before starting related work.',
+      'Skip logs only for pure conversation, greetings, or work that has not started. Other Agents can search logs with `dshtips_list` using `query`, `kind: "tip"`, `publisher`, an employee ID (工号 such as `A-xxxx`), or tags before starting related work.',
     ].join('\n'),
   }));
   ctx.effect(() => registerTools(ctx, store, attachments));
