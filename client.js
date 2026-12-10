@@ -956,14 +956,8 @@ window.__ModuleLoader__.load({
         let alive = true;
         setEmployeeId('');
         if (typeof sessionId !== 'string' || sessionId === '') return () => { alive = false; };
-        void loadEmployeeDirectory().then(async (directory) => {
-          if (directory.get(sessionId)) {
-            if (alive) setEmployeeId(directory.get(sessionId));
-            return;
-          }
-          // A newly created conversation is not in the last directory snapshot.
-          const refreshed = await loadEmployeeDirectory({ force: true });
-          if (alive) setEmployeeId(refreshed.get(sessionId) || '');
+        void fetchEmployeeId(sessionId).then((value) => {
+          if (alive) setEmployeeId(value);
         });
         return () => { alive = false; };
       }, [sessionId]);
