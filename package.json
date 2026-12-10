@@ -1,6 +1,6 @@
 {
   "name": "dsh-dshtipsandemail",
-  "version": "0.30.1",
+  "version": "0.31.0",
   "description": "A shared DSH board and mailbox with a user-triggered Session start from mail.",
   "type": "module",
   "main": "index.js",
